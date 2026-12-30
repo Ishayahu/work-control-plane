@@ -1,0 +1,79 @@
+import unittest
+from unittest.mock import Mock
+
+from sqlalchemy.orm import Session
+
+from src.db import Role, RolePermission
+from src.management.common import require_existing
+from src.management.errors import (
+    ObjectAlreadyExistsError,
+    ObjectNotFoundError,
+    OperationNotAllowedError,
+)
+from src.management.roles import role_create
+
+
+class ManagementTests(unittest.TestCase):
+    def setUp(self):
+        self.session = Mock(spec=Session)
+
+    def tearDown(self):
+        self.session.commit.assert_not_called()
+        self.session.rollback.assert_not_called()
+        self.session.flush.assert_not_called()
+
+    def test_require_existing_returns_instance(self):
+        role = Role(name="editor")
+        self.session.get.return_value = role
+        self.assertIs(require_existing(self.session, Role, "editor"), role)
+        self.session.get.assert_called_once_with(Role, "editor")
+
+    def test_require_existing_missing(self):
+        self.session.get.return_value = None
+        with self.assertRaises(ObjectNotFoundError) as ctx:
+            require_existing(self.session, Role, "missing")
+        self.assertEqual(ctx.exception.entity, "Role")
+        self.assertEqual(ctx.exception.key, "missing")
+
+    def test_require_existing_composite_key(self):
+        key = ("editor", "read")
+        permission = RolePermission(role=key[0], permission=key[1])
+        self.session.get.return_value = permission
+        self.assertIs(require_existing(self.session, RolePermission, key), permission)
+        self.session.get.assert_called_once_with(RolePermission, key)
+
+    def test_require_existing_propagates_database_error(self):
+        error = RuntimeError("database failure")
+        self.session.get.side_effect = error
+        with self.assertRaises(RuntimeError) as ctx:
+            require_existing(self.session, Role, "editor")
+        self.assertIs(ctx.exception, error)
+
+    def test_role_create_normalizes_and_adds(self):
+        self.session.get.return_value = None
+        role = role_create(self.session, "  editor  ")
+        self.assertIsInstance(role, Role)
+        self.assertEqual(role.name, "editor")
+        self.session.get.assert_called_once_with(Role, "editor")
+        self.session.add.assert_called_once_with(role)
+
+    def test_role_create_rejects_empty_names(self):
+        for name in ("", " ", "\t\n"):
+            with self.subTest(name=name):
+                with self.assertRaises(OperationNotAllowedError):
+                    role_create(self.session, name)
+        self.session.get.assert_not_called()
+        self.session.add.assert_not_called()
+
+    def test_role_create_rejects_duplicate(self):
+        self.session.get.return_value = Role(name="editor")
+        with self.assertRaises(ObjectAlreadyExistsError) as ctx:
+            role_create(self.session, " editor ")
+        self.assertEqual(ctx.exception.entity, "Role")
+        self.assertEqual(ctx.exception.key, "editor")
+        self.session.get.assert_called_once_with(Role, "editor")
+        self.session.add.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
