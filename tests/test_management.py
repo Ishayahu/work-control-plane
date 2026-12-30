@@ -11,7 +11,7 @@ from src.management.errors import (
     ObjectNotFoundError,
     OperationNotAllowedError,
 )
-from src.management.roles import role_create, role_grant_permission, role_revoke_permission, role_list
+from src.management.roles import role_create, role_grant_permission, role_revoke_permission, role_list, role_show
 
 
 class ManagementTests(unittest.TestCase):
@@ -147,6 +147,39 @@ class ManagementTests(unittest.TestCase):
         self.session.scalars.return_value = iter(())
         self.assertEqual(role_list(self.session), [])
         self.session.scalars.assert_called_once()
+
+    def test_role_show_returns_sorted_permission_names(self):
+        self.session.get.return_value = Role(name="editor")
+        self.session.scalars.return_value = iter(["read", "write"])
+        self.assertEqual(role_show(self.session, " editor "), ["read", "write"])
+        self.session.get.assert_called_once_with(Role, "editor")
+        self.session.scalars.assert_called_once()
+        statement = self.session.scalars.call_args.args[0]
+        expected = (select(RolePermission.permission)
+                    .where(RolePermission.role == "editor")
+                    .order_by(RolePermission.permission))
+        self.assertTrue(statement.compare(expected))
+        self.session.add.assert_not_called()
+        self.session.delete.assert_not_called()
+
+    def test_role_show_no_permissions(self):
+        self.session.get.return_value = Role(name="editor")
+        self.session.scalars.return_value = iter(())
+        self.assertEqual(role_show(self.session, "editor"), [])
+
+    def test_role_show_missing_role(self):
+        self.session.get.return_value = None
+        with self.assertRaises(ObjectNotFoundError):
+            role_show(self.session, "missing")
+        self.session.scalars.assert_not_called()
+
+    def test_role_show_empty_name(self):
+        for name in ("", " ", "\t\n"):
+            with self.subTest(name=name):
+                with self.assertRaises(OperationNotAllowedError):
+                    role_show(self.session, name)
+        self.session.get.assert_not_called()
+        self.session.scalars.assert_not_called()
 
 
 if __name__ == "__main__":
