@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import Mock, call
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.db import Role, RolePermission
@@ -10,7 +11,7 @@ from src.management.errors import (
     ObjectNotFoundError,
     OperationNotAllowedError,
 )
-from src.management.roles import role_create, role_grant_permission, role_revoke_permission
+from src.management.roles import role_create, role_grant_permission, role_revoke_permission, role_list
 
 
 class ManagementTests(unittest.TestCase):
@@ -130,6 +131,22 @@ class ManagementTests(unittest.TestCase):
         self.assertIsNone(role_revoke_permission(self.session, "editor", "read"))
         self.session.delete.assert_not_called()
         self.session.add.assert_not_called()
+
+    def test_role_list_returns_instances_in_query_order(self):
+        roles = [Role(name="admin"), Role(name="editor")]
+        self.session.scalars.return_value = iter(roles)
+        result = role_list(self.session)
+        self.assertEqual(result, roles)
+        self.session.scalars.assert_called_once()
+        statement = self.session.scalars.call_args.args[0]
+        self.assertTrue(statement.compare(select(Role).order_by(Role.name)))
+        self.session.add.assert_not_called()
+        self.session.delete.assert_not_called()
+
+    def test_role_list_empty(self):
+        self.session.scalars.return_value = iter(())
+        self.assertEqual(role_list(self.session), [])
+        self.session.scalars.assert_called_once()
 
 
 if __name__ == "__main__":
