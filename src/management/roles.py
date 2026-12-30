@@ -41,7 +41,8 @@ def role_grant_permission(session: Session, name: str, permission: str) -> None:
         B --> C{"Empty argument?"}
         C -->|Yes| D["raise OperationNotAllowedError"]
         C -->|No| E["require_existing(session, Role, name)"]
-        E --> F["session.get(RolePermission, composite key)"]
+        E --> P["Flush pending changes"]
+        P --> F["session.get(RolePermission, composite key)"]
         F --> G{"Permission exists?"}
         G -->|No| H["Create RolePermission and session.add"]
         H --> I["Return"]
@@ -53,6 +54,7 @@ def role_grant_permission(session: Session, name: str, permission: str) -> None:
     if not name or not permission:
         raise OperationNotAllowedError("Role name and permission must not be empty")
     require_existing(session, Role, name)
+    session.flush()  # Resolve pending changes before checking membership.
     instance = session.get(RolePermission, (name, permission))
     if instance is None:
         session.add(RolePermission(role=name, permission=permission))
@@ -67,7 +69,8 @@ def role_revoke_permission(session: Session, name: str, permission: str) -> None
         B --> C{"Empty argument?"}
         C -->|Yes| D["raise OperationNotAllowedError"]
         C -->|No| E["require_existing(session, Role, name)"]
-        E --> F["session.get(RolePermission, composite key)"]
+        E --> P["Flush pending changes"]
+        P --> F["session.get(RolePermission, composite key)"]
         F --> G{"Permission exists?"}
         G -->|Yes| H["session.delete(instance)"]
         H --> I["Return"]
@@ -79,6 +82,7 @@ def role_revoke_permission(session: Session, name: str, permission: str) -> None
     if not name or not permission:
         raise OperationNotAllowedError("Role name and permission must not be empty")
     require_existing(session, Role, name)
+    session.flush()  # Resolve pending changes before checking membership.
     instance = session.get(RolePermission, (name, permission))
     if instance is not None:
         session.delete(instance)
