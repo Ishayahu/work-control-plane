@@ -95,3 +95,27 @@ def role_list(session: Session) -> list[Role]:
     ```
     """
     return list(session.scalars(select(Role).order_by(Role.name)))
+
+
+def role_show(session: Session, name: str) -> list[str]:
+    """Return permission names for an existing role, ordered by name.
+
+    ```mermaid
+    flowchart TD
+        A["Receive session, name"] --> B["name = name.strip()"]
+        B --> C{"Name empty?"}
+        C -->|Yes| D["raise OperationNotAllowedError"]
+        C -->|No| E["require_existing(session, Role, name)"]
+        E --> F["SELECT permission WHERE role = name ORDER BY permission"]
+        F --> G["Return list of strings"]
+    ```
+    """
+    name = name.strip()
+    if not name:
+        raise OperationNotAllowedError("Role name must not be empty")
+    require_existing(session, Role, name)
+    return list(session.scalars(
+        select(RolePermission.permission)
+        .where(RolePermission.role == name)
+        .order_by(RolePermission.permission)
+    ))
