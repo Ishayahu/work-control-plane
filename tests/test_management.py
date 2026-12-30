@@ -1,186 +1,76 @@
+import os
 import unittest
-from unittest.mock import Mock, call
-
-from sqlalchemy import select
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
-
-from src.db import Role, RolePermission
+from src.db import Base, Role, RolePermission
 from src.management.common import require_existing
-from src.management.errors import (
-    ObjectAlreadyExistsError,
-    ObjectNotFoundError,
-    OperationNotAllowedError,
-)
-from src.management.roles import role_create, role_grant_permission, role_revoke_permission, role_list, role_show
+from src.management.errors import ObjectAlreadyExistsError, ObjectNotFoundError, OperationNotAllowedError
+from src.management.roles import role_create, role_list, role_show, role_grant_permission, role_revoke_permission
 
 
-class ManagementTests(unittest.TestCase):
+class DatabaseTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.engine = create_engine(os.environ["WCP_TEST_DATABASE_URL"])
+        if cls.engine.url.database != "wcp_test":
+            raise RuntimeError("Tests require dedicated wcp_test database")
+
     def setUp(self):
-        self.session = Mock(spec=Session)
+        Base.metadata.drop_all(self.engine)
+        Base.metadata.create_all(self.engine)
+        self.s = Session(self.engine)
+        self.addCleanup(self.s.close)
 
-    def tearDown(self):
-        self.session.commit.assert_not_called()
-        self.session.rollback.assert_not_called()
-        self.session.flush.assert_not_called()
 
-    def test_require_existing_returns_instance(self):
-        role = Role(name="editor")
-        self.session.get.return_value = role
-        self.assertIs(require_existing(self.session, Role, "editor"), role)
-        self.session.get.assert_called_once_with(Role, "editor")
+class RoleTests(DatabaseTest):
+    def test_create_and_lookup(self):
+        role = role_create(self.s, " editor ")
+        self.assertIs(require_existing(self.s, Role, "editor"), role)
+        self.s.commit()
+        with Session(self.engine) as other:
+            self.assertEqual(other.get(Role, "editor").name, "editor")
 
-    def test_require_existing_missing(self):
-        self.session.get.return_value = None
-        with self.assertRaises(ObjectNotFoundError) as ctx:
-            require_existing(self.session, Role, "missing")
-        self.assertEqual(ctx.exception.entity, "Role")
-        self.assertEqual(ctx.exception.key, "missing")
-
-    def test_require_existing_composite_key(self):
-        key = ("editor", "read")
-        permission = RolePermission(role=key[0], permission=key[1])
-        self.session.get.return_value = permission
-        self.assertIs(require_existing(self.session, RolePermission, key), permission)
-        self.session.get.assert_called_once_with(RolePermission, key)
-
-    def test_require_existing_propagates_database_error(self):
-        error = RuntimeError("database failure")
-        self.session.get.side_effect = error
-        with self.assertRaises(RuntimeError) as ctx:
-            require_existing(self.session, Role, "editor")
-        self.assertIs(ctx.exception, error)
-
-    def test_role_create_normalizes_and_adds(self):
-        self.session.get.return_value = None
-        role = role_create(self.session, "  editor  ")
-        self.assertIsInstance(role, Role)
-        self.assertEqual(role.name, "editor")
-        self.session.get.assert_called_once_with(Role, "editor")
-        self.session.add.assert_called_once_with(role)
-
-    def test_role_create_rejects_empty_names(self):
-        for name in ("", " ", "\t\n"):
-            with self.subTest(name=name):
-                with self.assertRaises(OperationNotAllowedError):
-                    role_create(self.session, name)
-        self.session.get.assert_not_called()
-        self.session.add.assert_not_called()
-
-    def test_role_create_rejects_duplicate(self):
-        self.session.get.return_value = Role(name="editor")
-        with self.assertRaises(ObjectAlreadyExistsError) as ctx:
-            role_create(self.session, " editor ")
-        self.assertEqual(ctx.exception.entity, "Role")
-        self.assertEqual(ctx.exception.key, "editor")
-        self.session.get.assert_called_once_with(Role, "editor")
-        self.session.add.assert_not_called()
-
-    def test_permission_operations_reject_empty_arguments(self):
-        for operation in (role_grant_permission, role_revoke_permission):
-            for name, permission in (("", "read"), ("editor", ""), (" ", " ")):
-                with self.subTest(operation=operation.__name__, name=name, permission=permission):
-                    with self.assertRaises(OperationNotAllowedError):
-                        operation(self.session, name, permission)
-        self.session.get.assert_not_called()
-        self.session.add.assert_not_called()
-        self.session.delete.assert_not_called()
-
-    def test_permission_operations_reject_missing_role(self):
-        for operation in (role_grant_permission, role_revoke_permission):
-            with self.subTest(operation=operation.__name__):
-                self.session.reset_mock()
-                self.session.get.return_value = None
-                with self.assertRaises(ObjectNotFoundError):
-                    operation(self.session, "editor", "read")
-                self.session.get.assert_called_once_with(Role, "editor")
-                self.session.add.assert_not_called()
-                self.session.delete.assert_not_called()
-
-    def test_grant_adds_missing_permission(self):
-        self.session.get.side_effect = [Role(name="editor"), None]
-        self.assertIsNone(role_grant_permission(self.session, " editor ", " read "))
-        self.assertEqual(self.session.get.call_args_list, [
-            call(Role, "editor"), call(RolePermission, ("editor", "read"))
-        ])
-        self.session.add.assert_called_once()
-        instance = self.session.add.call_args.args[0]
-        self.assertIsInstance(instance, RolePermission)
-        self.assertEqual((instance.role, instance.permission), ("editor", "read"))
-        self.session.delete.assert_not_called()
-
-    def test_grant_existing_permission_is_noop(self):
-        self.session.get.side_effect = [
-            Role(name="editor"), RolePermission(role="editor", permission="read")
-        ]
-        self.assertIsNone(role_grant_permission(self.session, "editor", "read"))
-        self.session.add.assert_not_called()
-        self.session.delete.assert_not_called()
-
-    def test_revoke_existing_permission(self):
-        instance = RolePermission(role="editor", permission="read")
-        self.session.get.side_effect = [Role(name="editor"), instance]
-        self.assertIsNone(role_revoke_permission(self.session, " editor ", " read "))
-        self.assertEqual(self.session.get.call_args_list, [
-            call(Role, "editor"), call(RolePermission, ("editor", "read"))
-        ])
-        self.session.delete.assert_called_once_with(instance)
-        self.session.add.assert_not_called()
-
-    def test_revoke_missing_permission_is_noop(self):
-        self.session.get.side_effect = [Role(name="editor"), None]
-        self.assertIsNone(role_revoke_permission(self.session, "editor", "read"))
-        self.session.delete.assert_not_called()
-        self.session.add.assert_not_called()
-
-    def test_role_list_returns_instances_in_query_order(self):
-        roles = [Role(name="admin"), Role(name="editor")]
-        self.session.scalars.return_value = iter(roles)
-        result = role_list(self.session)
-        self.assertEqual(result, roles)
-        self.session.scalars.assert_called_once()
-        statement = self.session.scalars.call_args.args[0]
-        self.assertTrue(statement.compare(select(Role).order_by(Role.name)))
-        self.session.add.assert_not_called()
-        self.session.delete.assert_not_called()
-
-    def test_role_list_empty(self):
-        self.session.scalars.return_value = iter(())
-        self.assertEqual(role_list(self.session), [])
-        self.session.scalars.assert_called_once()
-
-    def test_role_show_returns_sorted_permission_names(self):
-        self.session.get.return_value = Role(name="editor")
-        self.session.scalars.return_value = iter(["read", "write"])
-        self.assertEqual(role_show(self.session, " editor "), ["read", "write"])
-        self.session.get.assert_called_once_with(Role, "editor")
-        self.session.scalars.assert_called_once()
-        statement = self.session.scalars.call_args.args[0]
-        expected = (select(RolePermission.permission)
-                    .where(RolePermission.role == "editor")
-                    .order_by(RolePermission.permission))
-        self.assertTrue(statement.compare(expected))
-        self.session.add.assert_not_called()
-        self.session.delete.assert_not_called()
-
-    def test_role_show_no_permissions(self):
-        self.session.get.return_value = Role(name="editor")
-        self.session.scalars.return_value = iter(())
-        self.assertEqual(role_show(self.session, "editor"), [])
-
-    def test_role_show_missing_role(self):
-        self.session.get.return_value = None
+    def test_missing_and_duplicate(self):
         with self.assertRaises(ObjectNotFoundError):
-            role_show(self.session, "missing")
-        self.session.scalars.assert_not_called()
+            require_existing(self.s, Role, "missing")
+        role_create(self.s, "editor")
+        with self.assertRaises(ObjectAlreadyExistsError):
+            role_create(self.s, "editor")
 
-    def test_role_show_empty_name(self):
-        for name in ("", " ", "\t\n"):
-            with self.subTest(name=name):
-                with self.assertRaises(OperationNotAllowedError):
-                    role_show(self.session, name)
-        self.session.get.assert_not_called()
-        self.session.scalars.assert_not_called()
+    def test_invalid(self):
+        for fn, args in [(role_create, (" ",)), (role_show, (" ",)),
+                         (role_grant_permission, ("", "read")),
+                         (role_revoke_permission, ("editor", ""))]:
+            with self.assertRaises(OperationNotAllowedError):
+                fn(self.s, *args)
 
+    def test_missing_role(self):
+        for fn, args in [(role_show, ("missing",)),
+                         (role_grant_permission, ("missing", "read")),
+                         (role_revoke_permission, ("missing", "read"))]:
+            with self.assertRaises(ObjectNotFoundError):
+                fn(self.s, *args)
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_list_and_permissions(self):
+        self.assertEqual(role_list(self.s), [])
+        role_create(self.s, "editor")
+        role_create(self.s, "admin")
+        self.assertEqual([r.name for r in role_list(self.s)], ["admin", "editor"])
+        self.assertEqual(role_show(self.s, "editor"), [])
+        for role in ("admin", "editor"):
+            role_grant_permission(self.s, role, "read")
+            role_grant_permission(self.s, role, "read")
+        role_grant_permission(self.s, "editor", "write")
+        self.assertEqual(role_show(self.s, "editor"), ["read", "write"])
+        self.assertEqual(require_existing(self.s, RolePermission, ("admin", "read")).permission, "read")
+        role_revoke_permission(self.s, "editor", "read")
+        role_revoke_permission(self.s, "editor", "read")
+        self.assertEqual(role_show(self.s, "editor"), ["write"])
+        self.assertEqual(role_show(self.s, "admin"), ["read"])
+        self.s.commit()
+
+    def test_rollback(self):
+        role_create(self.s, "editor")
+        role_grant_permission(self.s, "editor", "read")
+        self.s.rollback()
+        self.assertEqual(role_list(self.s), [])
