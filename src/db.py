@@ -105,7 +105,7 @@ class FamilyMembership(Base):
 class RolePermission(Base):
     __tablename__ = "role_permissions"
 
-    role: Mapped[str] = mapped_column(Text, ForeignKey("roles.name"), nullable=False)
+    role: Mapped[str] = mapped_column(Text, ForeignKey("roles.name"), nullable=False, primary_key=True)
     permission: Mapped[str] = mapped_column(Text, primary_key=True)
 
 

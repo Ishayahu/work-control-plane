@@ -7,9 +7,10 @@ This is an administrator-only tool: do not expose it as a web endpoint.
 """
 
 import argparse
-from typing import TypeVar, NoReturn
-from sqlalchemy import select
+from typing import TypeVar, NoReturn, Any, Sequence, Iterable
+from sqlalchemy import select, Result
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement, SQLColumnExpression
 
 from src.db import (
     Family,
@@ -23,18 +24,25 @@ from src.db import (
 
 T = TypeVar("T", bound=Base)
 
-def fail(message: str) -> NoReturn:
+def _fail(message: str) -> NoReturn:
     raise SystemExit(f"Ошибка: {message}")
 
 
-def get_existing(session: Session, model: type[T], key: int | str) -> T:
+def _require_existing(session: Session, model: type[T], key: int | str) -> T:
     instance: T | None = session.get(model, key)
     if instance is None:
-        fail(f"{model.__name__} ({key}) не найден")
+        _fail(f"{model.__name__} ({key}) не найден")
     return instance
 
 
-def print_rows(headers: tuple[str, ...], rows) -> None:
+def _list_rows(session: Session,
+               columns: Sequence[SQLColumnExpression[Any]],
+               order_by: SQLColumnExpression[Any]) -> Result[Any]:
+    stmt = select(*columns).order_by(order_by)
+    return session.execute(stmt)
+
+
+def _print_rows(headers: tuple[str, ...], rows: Iterable[Iterable[Any]]) -> None:
     print("\t".join(headers))
     for row in rows:
         print("\t".join(str(value) for value in row))
@@ -135,72 +143,74 @@ def build_parser() -> argparse.ArgumentParser:
 
 def manage_role(session: Session, args: argparse.Namespace) -> None:
     if args.action == "list":
-        print_rows(("ROLE",), [(x,) for x in session.scalars(select(Role.name).order_by(Role.name))])
+        # print_rows(("ROLE",), [(x,) for x in session.scalars(select(Role.name).order_by(Role.name))])
+        _print_rows(("ROLE",), _list_rows(session, (Role.name,), Role.name))
     elif args.action == "create":
         name = args.name.strip()
         if not name:
-            fail("Название роли не может быть пустым")
+            _fail("Название роли не может быть пустым")
         if session.get(Role, name):
-            fail(f"Роль {name!r} уже существует")
+            _fail(f"Роль {name!r} уже существует")
         session.add(Role(name=name))
         print(f"Роль создана: {name}")
     elif args.action == "show":
-        get_existing(session, Role, args.name)
+        _require_existing(session, Role, args.name)
         stmt = select(RolePermission.permission).where(
             RolePermission.role == args.name
         ).order_by(RolePermission.permission)
-        print_rows(("PERMISSION",), [(x,) for x in session.scalars(stmt)])
+        _print_rows(("PERMISSION",), [(x,) for x in session.scalars(stmt)])
     else:
-        get_existing(session, Role, args.name)
+        _require_existing(session, Role, args.name)
         key = (args.name, args.permission)
-        existing = session.get(RolePermission, key)
+        permission = session.get(RolePermission, key)
         if args.action == "grant":
-            if existing:
+            if permission:
                 print("Разрешение уже назначено")
             else:
                 session.add(RolePermission(role=args.name, permission=args.permission))
                 print(f"Разрешение добавлено: {args.name} → {args.permission}")
         elif args.action == "revoke":
-            if existing is None:
+            if permission is None:
                 print("Такого разрешения у роли нет")
             else:
-                session.delete(existing)
+                session.delete(permission)
                 print(f"Разрешение убрано: {args.name} → {args.permission}")
 
 
 def manage_user(session: Session, args: argparse.Namespace) -> None:
     if args.action == "list":
         if args.family is None:
-            stmt = select(User.id, User.name).order_by(User.id)
-            print_rows(("USER_ID", "NAME"), session.execute(stmt))
+            # stmt = select(User.id, User.name).order_by(User.id)
+            # print_rows(("USER_ID", "NAME"), session.execute(stmt))
+            _print_rows(("USER_ID", "NAME"), _list_rows(session, (User.id, User.name), User.id))
         else:
-            get_existing(session, Family, args.family)
+            _require_existing(session, Family, args.family)
             stmt = (
                 select(User.id, User.name, FamilyMembership.role)
                 .join(FamilyMembership, FamilyMembership.user_id == User.id)
                 .where(FamilyMembership.family_id == args.family)
                 .order_by(User.id)
             )
-            print_rows(("USER_ID", "NAME", "ROLE"), session.execute(stmt))
+            _print_rows(("USER_ID", "NAME", "ROLE"), session.execute(stmt))
     elif args.action == "find":
-        get_existing(session, User, args.user_id)
+        _require_existing(session, User, args.user_id)
         stmt = (
             select(Family.id, Family.name, FamilyMembership.role)
             .join(FamilyMembership, FamilyMembership.family_id == Family.id)
             .where(FamilyMembership.user_id == args.user_id)
             .order_by(Family.id)
         )
-        print_rows(("FAMILY_ID", "NAME", "ROLE"), session.execute(stmt))
+        _print_rows(("FAMILY_ID", "NAME", "ROLE"), session.execute(stmt))
     elif args.action == "create":
         name = args.name.strip()
         if not name:
-            fail("Имя пользователя не может быть пустым")
+            _fail("Имя пользователя не может быть пустым")
         if args.role and args.family is None:
-            fail("Указывать --role можно только вместе с --family")
+            _fail("Указывать --role можно только вместе с --family")
         if args.family is not None:
-            get_existing(session, Family, args.family)
+            _require_existing(session, Family, args.family)
             role_name = args.role or "user"
-            get_existing(session, Role, role_name)
+            _require_existing(session, Role, role_name)
         user = User(name=name)
         session.add(user)
         session.flush()
@@ -213,14 +223,15 @@ def manage_user(session: Session, args: argparse.Namespace) -> None:
 
 def manage_family(session: Session, args: argparse.Namespace) -> None:
     if args.action == "list":
-        stmt = select(Family.id, Family.name).order_by(Family.id)
-        print_rows(("FAMILY_ID", "NAME"), session.execute(stmt))
+        # stmt = select(Family.id, Family.name).order_by(Family.id)
+        # print_rows(("FAMILY_ID", "NAME"), session.execute(stmt))
+        _print_rows(("FAMILY_ID", "NAME"), _list_rows(session, (Family.id, Family.name), Family.id))
     elif args.action == "create":
         name = args.name.strip()
         if not name:
-            fail("Название семьи не может быть пустым")
-        get_existing(session, User, args.admin)
-        get_existing(session, Role, "admin")
+            _fail("Название семьи не может быть пустым")
+        _require_existing(session, User, args.admin)
+        _require_existing(session, Role, "admin")
         family = Family(name=name)
         session.add(family)
         session.flush()
@@ -229,7 +240,7 @@ def manage_family(session: Session, args: argparse.Namespace) -> None:
         ))
         print(f"Семья создана: id={family.id}, название={name}; администратор={args.admin}")
     else:
-        get_existing(session, Family, args.family_id)
+        _require_existing(session, Family, args.family_id)
         if args.action == "members":
             stmt = (
                 select(User.id, User.name, FamilyMembership.role)
@@ -237,23 +248,23 @@ def manage_family(session: Session, args: argparse.Namespace) -> None:
                 .where(FamilyMembership.family_id == args.family_id)
                 .order_by(User.id)
             )
-            print_rows(("USER_ID", "NAME", "ROLE"), session.execute(stmt))
+            _print_rows(("USER_ID", "NAME", "ROLE"), session.execute(stmt))
             return
-        get_existing(session, User, args.user_id)
+        _require_existing(session, User, args.user_id)
         membership = session.get(FamilyMembership, (args.user_id, args.family_id))
         if args.action == "add-member":
-            get_existing(session, Role, args.role)
+            _require_existing(session, Role, args.role)
             if membership:
-                fail("Пользователь уже состоит в этой семье; используйте set-role")
+                _fail("Пользователь уже состоит в этой семье; используйте set-role")
             session.add(FamilyMembership(
                 user_id=args.user_id, family_id=args.family_id, role=args.role
             ))
             print("Участник добавлен")
         elif args.action in ("set-role", "remove-member"):
             if membership is None:
-                fail("Пользователь не состоит в этой семье")
+                _fail("Пользователь не состоит в этой семье")
             if args.action == "set-role":
-                get_existing(session, Role, args.role)
+                _require_existing(session, Role, args.role)
             removing_admin = membership.role == "admin" and (
                 args.action == "remove-member" or args.role != "admin"
             )
@@ -266,7 +277,7 @@ def manage_family(session: Session, args: argparse.Namespace) -> None:
                     ).limit(1)
                 )
                 if other_admin is None:
-                    fail("Нельзя убрать последнего администратора семьи")
+                    _fail("Нельзя убрать последнего администратора семьи")
             if args.action == "set-role":
                 membership.role = args.role
                 print("Роль участника изменена")
