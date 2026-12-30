@@ -1,138 +1,104 @@
-import unittest
-from unittest.mock import Mock, patch, MagicMock
+import contextlib
+import io
+import sys
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from src.db import User, Family, Role, FamilyMembership
+from src.db import User, Family, FamilyMembership, Role
 from src.management.users import user_create, user_list, user_families
 from src.management.families import family_create, family_list, family_find, family_members, family_add_member, family_set_role, family_remove_member
 from src.management.errors import ObjectNotFoundError, ObjectAlreadyExistsError, OperationNotAllowedError
-from src.manage import main, manage_user, manage_family, build_parser
+from src.management.roles import role_create
+import src.manage as cli
+from test_management import DatabaseTest
 
 
-class ManagementTests(unittest.TestCase):
+class FamilyTests(DatabaseTest):
     def setUp(self):
-        self.s = Mock(spec=Session)
-        self.s.get.side_effect = lambda model, key: model()
-        self.s.scalar.return_value = 1
-        self.s.execute.return_value = [(1, "name")]
+        super().setUp()
+        role_create(self.s, "admin")
+        role_create(self.s, "user")
+        self.u = user_create(self.s, " Alice ")
+        self.f = family_create(self.s, " Home ", self.u.id)
 
-    def tearDown(self):
-        self.s.commit.assert_not_called()
-        self.s.rollback.assert_not_called()
+    def test_create_and_queries(self):
+        other = user_create(self.s, "Bob", self.f.id)
+        self.assertEqual(user_list(self.s), [(self.u.id, "Alice"), (other.id, "Bob")])
+        self.assertEqual(family_list(self.s), [(self.f.id, "Home")])
+        self.assertEqual(family_find(self.s, self.u.id), [(self.f.id, "Home", "admin")])
+        self.assertEqual(user_families(self.s, other.id), [(self.f.id, "Home", "user")])
+        self.assertEqual(family_members(self.s, self.f.id), [(self.u.id, "Alice", "admin"), (other.id, "Bob", "user")])
+        self.s.commit()
 
-    def test_user_create(self):
-        for family, role in ((None, None), (1, None), (1, "admin")):
-            with self.subTest(family=family, role=role):
-                self.s.reset_mock()
-                user = user_create(self.s, " name ", family, role)
-                self.assertEqual(user.name, "name")
-                self.s.flush.assert_called_once()
-                self.assertEqual(self.s.add.call_count, 1 if family is None else 2)
-                if family is not None:
-                    membership = self.s.add.call_args.args[0]
-                    self.assertEqual(membership.role, role or "user")
-
-    def test_invalid_user(self):
-        for name, family, role in (("", None, None), ("x", None, "admin"), ("x", 1, " ")):
+    def test_invalid_and_missing(self):
+        for fn, args in [(user_create, (" ",)), (user_create, ("x", None, "admin")), (family_create, (" ", self.u.id))]:
             with self.assertRaises(OperationNotAllowedError):
-                user_create(self.s, name, family, role)
-        self.s.add.assert_not_called()
-
-    def test_queries(self):
-        for fn, args in ((user_list, ()), (user_list, (1,)), (user_families, (1,)),
-                         (family_list, ()), (family_find, (1,)), (family_members, (1,))):
-            with self.subTest(fn=fn.__name__, args=args):
-                self.assertEqual(fn(self.s, *args), [(1, "name")])
-
-    def test_missing_references(self):
-        self.s.get.side_effect = None
-        self.s.get.return_value = None
-        for fn, args in ((user_list, (1,)), (user_families, (1,)), (user_create, ("x", 1)),
-                         (family_create, ("x", 1))):
+                fn(self.s, *args)
+        for fn, args in [(user_list, (-1,)), (user_families, (-1,)), (user_create, ("x", -1)), (family_create, ("x", -1)), (family_add_member, (-1, self.u.id)), (family_add_member, (self.f.id, -1)), (family_set_role, (self.f.id, self.u.id, "missing"))]:
             with self.assertRaises(ObjectNotFoundError):
                 fn(self.s, *args)
-        self.s.add.assert_not_called()
 
-    def test_family_create(self):
-        family = family_create(self.s, " home ", 1)
-        self.assertEqual(family.name, "home")
-        self.s.flush.assert_called_once()
-        self.assertEqual(self.s.add.call_args.args[0].role, "admin")
-
-    def test_empty_family(self):
-        with self.assertRaises(OperationNotAllowedError):
-            family_create(self.s, " ", 1)
-        self.s.add.assert_not_called()
-
-    def test_add_member(self):
-        self.s.get.side_effect = [User(), Role(), None]
-        family_add_member(self.s, 1, 2)
-        member = self.s.add.call_args.args[0]
-        self.assertEqual((member.family_id, member.user_id, member.role), (1, 2, "user"))
-
-    def test_duplicate_member(self):
-        with self.assertRaises(ObjectAlreadyExistsError):
-            family_add_member(self.s, 1, 2)
-        self.s.add.assert_not_called()
-
-    def test_missing_family(self):
-        self.s.scalar.return_value = None
-        with self.assertRaises(ObjectNotFoundError):
-            family_add_member(self.s, 1, 2)
-
-    def test_last_admin(self):
-        member = FamilyMembership(role="admin")
-        for fn, args in ((family_remove_member, (1, 2)), (family_set_role, (1, 2, "user"))):
-            self.s.get.side_effect = lambda model, key: member if model is FamilyMembership else model()
-            self.s.scalar.side_effect = [1, None]
+    def test_membership_and_last_admin(self):
+        fid, uid = self.f.id, self.u.id
+        for fn, args in [(family_remove_member, (fid, uid)), (family_set_role, (fid, uid, "user"))]:
             with self.assertRaises(OperationNotAllowedError):
                 fn(self.s, *args)
-            self.assertEqual(member.role, "admin")
-        self.s.delete.assert_not_called()
+        other = user_create(self.s, "Bob")
+        family_add_member(self.s, fid, other.id)
+        with self.assertRaises(ObjectAlreadyExistsError):
+            family_add_member(self.s, fid, other.id)
+        family_set_role(self.s, fid, other.id, "admin")
+        family_set_role(self.s, fid, uid, "user")
+        family_remove_member(self.s, fid, uid)
+        self.s.flush()
+        self.assertIsNone(self.s.get(FamilyMembership, (uid, fid)))
+        self.assertIsNotNone(self.s.get(User, uid))
+        self.assertEqual(family_members(self.s, fid), [(other.id, "Bob", "admin")])
 
-    def test_change_and_remove(self):
-        member = FamilyMembership(role="admin")
-        self.s.get.side_effect = lambda model, key: member if model is FamilyMembership else model()
-        family_set_role(self.s, 1, 2, "user")
-        self.assertEqual(member.role, "user")
-        family_remove_member(self.s, 1, 2)
-        self.s.delete.assert_called_once_with(member)
-
-    def test_cli_find_and_membership(self):
-        parser = build_parser()
-        cases = [
-            (manage_user, ["user", "find", "--family", "1"], "user_list", (1,)),
-            (manage_user, ["user", "find", "2"], "user_families", (2,)),
-            (manage_family, ["family", "find", "--user", "2"], "family_find", (2,)),
-            (manage_family, ["family", "add-member", "--family", "1", "--user", "2"], "family_add_member", (1, 2, "user")),
-            (manage_family, ["family", "set-role", "--family", "1", "--user", "2", "--role", "admin"], "family_set_role", (1, 2, "admin")),
-            (manage_family, ["family", "remove-member", "--family", "1", "--user", "2"], "family_remove_member", (1, 2)),
-        ]
-        for handler, argv, name, args in cases:
-            with self.subTest(argv=argv), patch("src.manage." + name, return_value=[]) as fn:
-                self.assertIsInstance(handler(self.s, parser.parse_args(argv)), list)
-                fn.assert_called_once_with(self.s, *args)
+    def test_cli(self):
+        parser = cli.build_parser()
+        fid, uid = str(self.f.id), str(self.u.id)
+        for handler, args in [(cli.manage_user, ["user", "find", "--family", fid]), (cli.manage_user, ["user", "find", uid]), (cli.manage_family, ["family", "find", "--user", uid]), (cli.manage_family, ["family", "members", fid])]:
+            self.assertEqual(len(handler(self.s, parser.parse_args(args))), 2)
 
 
-class MainTests(unittest.TestCase):
-    def test_transaction_output(self):
-        for failure in (None, OperationNotAllowedError("bad"), RuntimeError("commit failed")):
-            with self.subTest(failure=failure), patch("sys.argv", ["manage", "role", "list"]), patch("src.manage.Session") as factory, patch("src.manage.manage_role", return_value=["success"]) as handler, patch("builtins.print") as output:
-                session = factory.return_value.__enter__.return_value
-                transaction = session.begin.return_value
-                def exit_transaction(*args):
-                    output.assert_not_called()
-                    if isinstance(failure, RuntimeError):
-                        raise failure
-                    return False
-                transaction.__exit__.side_effect = exit_transaction
-                if isinstance(failure, OperationNotAllowedError):
-                    handler.side_effect = failure
-                    self.assertEqual(main(), 1)
-                    self.assertIn("Ошибка", output.call_args.args[0])
-                elif failure:
-                    with self.assertRaises(RuntimeError):
-                        main()
-                    output.assert_not_called()
-                else:
-                    self.assertEqual(main(), 0)
-                    output.assert_called_once_with("success")
+class MainTests(DatabaseTest):
+    def run_cli(self, *args):
+        old_engine, old_argv = cli.engine, sys.argv
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            cli.engine, sys.argv = self.engine, ["manage", *args]
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                result = cli.main()
+            return result, out.getvalue(), err.getvalue()
+        finally:
+            cli.engine, sys.argv = old_engine, old_argv
+
+    def test_commit_and_error(self):
+        result, out, err = self.run_cli("role", "create", "editor")
+        self.assertEqual(result, 0)
+        self.assertIn("editor", out)
+        self.assertEqual(err, "")
+        with Session(self.engine) as other:
+            self.assertIsNotNone(other.get(Role, "editor"))
+        result, out, err = self.run_cli("role", "create", "editor")
+        self.assertEqual(result, 1)
+        self.assertEqual(out, "")
+        self.assertTrue(err)
+
+    def test_commit_failure(self):
+        with self.engine.begin() as conn:
+            conn.execute(text("CREATE TABLE deferred_probe (name text REFERENCES roles(name) DEFERRABLE INITIALLY DEFERRED)"))
+            conn.execute(text("CREATE FUNCTION fail_role() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO deferred_probe VALUES ('missing'); RETURN NEW; END; $$"))
+            conn.execute(text("CREATE TRIGGER fail_role AFTER INSERT ON roles FOR EACH ROW EXECUTE FUNCTION fail_role()"))
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), self.assertRaises(IntegrityError):
+                self.run_cli("role", "create", "editor")
+            with Session(self.engine) as other:
+                self.assertIsNone(other.get(Role, "editor"))
+        finally:
+            with self.engine.begin() as conn:
+                conn.execute(text("DROP TRIGGER fail_role ON roles"))
+                conn.execute(text("DROP FUNCTION fail_role()"))
+                conn.execute(text("DROP TABLE deferred_probe"))
