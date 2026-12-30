@@ -1,6 +1,7 @@
 from sqlalchemy.orm import Session
 
-from src.db import Role
+from src.db import Role, RolePermission
+from src.management.common import require_existing
 from src.management.errors import ObjectAlreadyExistsError, OperationNotAllowedError
 
 
@@ -30,9 +31,53 @@ def role_create(session: Session, name: str) -> Role:
     return role
 
 
-def role_grant_permission():
-    raise NotImplementedError
+def role_grant_permission(session: Session, name: str, permission: str) -> None:
+    """Ensure the permission is present in the caller's transaction.
+
+    ```mermaid
+    flowchart TD
+        A["Receive session, name, permission"] --> B["Strip arguments"]
+        B --> C{"Empty argument?"}
+        C -->|Yes| D["raise OperationNotAllowedError"]
+        C -->|No| E["require_existing(session, Role, name)"]
+        E --> F["session.get(RolePermission, composite key)"]
+        F --> G{"Permission exists?"}
+        G -->|No| H["Create RolePermission and session.add"]
+        H --> I["Return"]
+        G -->|Yes| I
+    ```
+    """
+    name = name.strip()
+    permission = permission.strip()
+    if not name or not permission:
+        raise OperationNotAllowedError("Role name and permission must not be empty")
+    require_existing(session, Role, name)
+    instance = session.get(RolePermission, (name, permission))
+    if instance is None:
+        session.add(RolePermission(role=name, permission=permission))
 
 
-def role_revoke_permission():
-    raise NotImplementedError
+def role_revoke_permission(session: Session, name: str, permission: str) -> None:
+    """Ensure the permission is absent in the caller's transaction.
+
+    ```mermaid
+    flowchart TD
+        A["Receive session, name, permission"] --> B["Strip arguments"]
+        B --> C{"Empty argument?"}
+        C -->|Yes| D["raise OperationNotAllowedError"]
+        C -->|No| E["require_existing(session, Role, name)"]
+        E --> F["session.get(RolePermission, composite key)"]
+        F --> G{"Permission exists?"}
+        G -->|Yes| H["session.delete(instance)"]
+        H --> I["Return"]
+        G -->|No| I
+    ```
+    """
+    name = name.strip()
+    permission = permission.strip()
+    if not name or not permission:
+        raise OperationNotAllowedError("Role name and permission must not be empty")
+    require_existing(session, Role, name)
+    instance = session.get(RolePermission, (name, permission))
+    if instance is not None:
+        session.delete(instance)
