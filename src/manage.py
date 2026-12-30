@@ -22,6 +22,11 @@ from src.db import (
     Base
 )
 
+from src.management.errors import OperationNotAllowedError
+from src.management.roles import (
+    role_create, role_grant_permission, role_revoke_permission, role_list, role_show,
+)
+
 T = TypeVar("T", bound=Base)
 
 def _fail(message: str) -> NoReturn:
@@ -61,19 +66,19 @@ def build_parser() -> argparse.ArgumentParser:
     # manage.py (section)role (action)create
     cmd = roles_action_parser.add_parser("create")
     # manage.py (section)role (action)create "name"
-    cmd.add_argument("name")
+    cmd.add_argument("name", type=str.strip)
     # manage.py (section)role (action)grant
     # manage.py (section)role (action)revoke
     for action in ("grant", "revoke"):
         cmd = roles_action_parser.add_parser(action)
         # manage.py (section)role (action)grant|revoke "name"
-        cmd.add_argument("name")
+        cmd.add_argument("name", type=str.strip)
         # manage.py (section)role (action)grant|revoke "name" "permission"
-        cmd.add_argument("permission")
+        cmd.add_argument("permission", type=str.strip)
     # manage.py (section)role (action)show
     cmd = roles_action_parser.add_parser("show")
     # manage.py (section)role (action)show "name"
-    cmd.add_argument("name")
+    cmd.add_argument("name", type=str.strip)
 
     # manage.py (section)user
     users_parser = first_level_parser.add_parser("user", help="Пользователи")
@@ -141,40 +146,23 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def manage_role(session: Session, args: argparse.Namespace) -> None:
-    if args.action == "list":
-        # print_rows(("ROLE",), [(x,) for x in session.scalars(select(Role.name).order_by(Role.name))])
-        _print_rows(("ROLE",), _list_rows(session, (Role.name,), Role.name))
-    elif args.action == "create":
-        name = args.name.strip()
-        if not name:
-            _fail("Название роли не может быть пустым")
-        if session.get(Role, name):
-            _fail(f"Роль {name!r} уже существует")
-        session.add(Role(name=name))
-        print(f"Роль создана: {name}")
-    elif args.action == "show":
-        _require_existing(session, Role, args.name)
-        stmt = select(RolePermission.permission).where(
-            RolePermission.role == args.name
-        ).order_by(RolePermission.permission)
-        _print_rows(("PERMISSION",), [(x,) for x in session.scalars(stmt)])
-    else:
-        _require_existing(session, Role, args.name)
-        key = (args.name, args.permission)
-        permission = session.get(RolePermission, key)
-        if args.action == "grant":
-            if permission:
-                print("Разрешение уже назначено")
-            else:
-                session.add(RolePermission(role=args.name, permission=args.permission))
-                print(f"Разрешение добавлено: {args.name} → {args.permission}")
-        elif args.action == "revoke":
-            if permission is None:
-                print("Такого разрешения у роли нет")
-            else:
-                session.delete(permission)
-                print(f"Разрешение убрано: {args.name} → {args.permission}")
+def manage_role(session: Session, args: argparse.Namespace) -> list[str]:
+    match args.action:
+        case "list":
+            return [role.name for role in role_list(session)]
+        case "create":
+            role = role_create(session, args.name)
+            return [f"Role '{role.name}' created"]
+        case "show":
+            return role_show(session, args.name)
+        case "grant":
+            role_grant_permission(session, args.name, args.permission)
+            return [f"Role '{args.name}' has permission '{args.permission}'"]
+        case "revoke":
+            role_revoke_permission(session, args.name, args.permission)
+            return [f"Role '{args.name}' has no permission '{args.permission}'"]
+        case _:
+            raise OperationNotAllowedError(f"Unknown role action: {args.action}")
 
 
 def manage_user(session: Session, args: argparse.Namespace) -> None:
@@ -289,13 +277,16 @@ def manage_family(session: Session, args: argparse.Namespace) -> None:
 def main() -> None:
     args = build_parser().parse_args()
     # The whole operation is one transaction, including family creation and admin assignment.
+    messages: list[str] = []
     with Session(engine) as session, session.begin():
         if args.section == "role":
-            manage_role(session, args)
+            messages = manage_role(session, args)
         elif args.section == "user":
             manage_user(session, args)
         elif args.section == "family":
             manage_family(session, args)
+    for message in messages:
+        print(message)
 
 
 if __name__ == "__main__":
