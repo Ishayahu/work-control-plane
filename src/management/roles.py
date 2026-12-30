@@ -1,3 +1,4 @@
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.db import Role, RolePermission
@@ -81,3 +82,16 @@ def role_revoke_permission(session: Session, name: str, permission: str) -> None
     instance = session.get(RolePermission, (name, permission))
     if instance is not None:
         session.delete(instance)
+
+
+def role_list(session: Session) -> list[Role]:
+    """Return roles ordered by name.
+
+    ```mermaid
+    flowchart TD
+        A["Receive session"] --> B["SELECT Role ORDER BY name"]
+        B --> C["Collect ORM instances"]
+        C --> D["Return list"]
+    ```
+    """
+    return list(session.scalars(select(Role).order_by(Role.name)))
