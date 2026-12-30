@@ -74,3 +74,11 @@ class RoleTests(DatabaseTest):
         role_grant_permission(self.s, "editor", "read")
         self.s.rollback()
         self.assertEqual(role_list(self.s), [])
+
+    def test_regrant_in_same_transaction(self):
+        role_create(self.s, "editor")
+        role_grant_permission(self.s, "editor", "read")
+        role_revoke_permission(self.s, "editor", "read")
+        role_grant_permission(self.s, "editor", "read")
+        self.assertEqual(role_show(self.s, "editor"), ["read"])
+        self.s.commit()
