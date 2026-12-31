@@ -62,7 +62,7 @@ jobs:
           cd /tmp/httpd-tests
           . /etc/apache2/envvars
           set +e
-          runuser -u apachetest -- t/TEST -httpd /usr/sbin/apache2 -ssl t/ssl > /tmp/upstream-original.log 2>&1
+          runuser -u apachetest -- t/TEST -httpd /usr/sbin/apache2 -httpd_conf /etc/apache2/apache2.conf -ssl t/ssl > /tmp/upstream-original.log 2>&1
           result=$?
           cat /tmp/upstream-original.log
           if ! grep -Eq 'Files=[[:space:]]*[1-9][0-9]*,.*Tests=[[:space:]]*[1-9][0-9]*' /tmp/upstream-original.log || grep -Eq '\\[ *error\\]|Result: NOTESTS|All tests skipped' /tmp/upstream-original.log; then
@@ -117,7 +117,7 @@ jobs:
           rm -f /etc/apache2/sites-enabled/000-wcp-test.conf
           runuser -u apachetest -- t/TEST -clean
           set +e
-          runuser -u apachetest -- t/TEST -httpd /usr/sbin/apache2 -ssl t/ssl > /tmp/upstream-patched.log 2>&1
+          runuser -u apachetest -- t/TEST -httpd /usr/sbin/apache2 -httpd_conf /etc/apache2/apache2.conf -ssl t/ssl > /tmp/upstream-patched.log 2>&1
           result=$?
           cat /tmp/upstream-patched.log
           if ! grep -Eq 'Files=[[:space:]]*[1-9][0-9]*,.*Tests=[[:space:]]*[1-9][0-9]*' /tmp/upstream-patched.log || grep -Eq '\\[ *error\\]|Result: NOTESTS|All tests skipped' /tmp/upstream-patched.log; then
