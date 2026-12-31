@@ -1,4 +1,4 @@
-# Instructions for coding agents
+# Development instructions — direct collaboration with ChatGPT (2026-12-31)
 
 Read `README.md`, `docs/architecture.md`, `docs/implementation-plan.md`, and the assigned GitHub issue before changing code.
 
@@ -9,16 +9,17 @@ Read `README.md`, `docs/architecture.md`, `docs/implementation-plan.md`, and the
 - Link the issue in the PR body (`Closes #<number>` for an actual implementation PR).
 - Report tests and commands actually run; report failures, missing checks, and any unfinished stubs.
 - Attach a desktop and narrow-screen screenshot for visible UI changes when feasible.
-- **Never merge your own PR.** The human developer reviews and approves it.
+- **Never merge without explicit owner approval.** ChatGPT may perform the approved merge.
 
 ## Division of responsibility
 
-- **Human developer owns:** architecture and framework decisions, domain models, business rules, scheduler/recommendation logic, permission policies, real integration behavior, and approval of implementation.
-- **Agent-assigned work, when explicitly scoped:** small Python web-project scaffolding, responsive HTML/CSS, template partials, minimal HTMX wiring, docstrings/signatures/type annotations for approved interfaces, fixtures, test harnesses, formatting, documentation.
-- Do not autonomously implement domain logic, build broad abstractions, add dependencies, pick a new frontend stack, create private connectors, or dispatch AI jobs.
-- Domain signatures/stubs must be agreed for a concrete slice. Stubs must clearly indicate incompleteness and must not falsely appear to work.
-- Explain the relevant `hx-*` attributes and server fragment contract when introducing HTMX; the human developer is new to HTMX.
-- For features requiring real implementation choices, pause at the defined boundary instead of inventing business rules.
+- The owner and ChatGPT agree requirements, architecture, algorithms, business rules and acceptance criteria together. The owner retains decision authority.
+- ChatGPT directly inspects the repository, implements agreed code (including substantive domain logic), writes tests, commits to a feature branch, opens PRs, inspects CI logs, reviews and fixes defects. Do not default to preparing prompts for a separate coding agent or require the owner to relay code.
+- Use separate coding agents only when explicitly requested. Do not invent business rules or expand scope without approval.
+- For nontrivial functions, agree the algorithm first and document it with Mermaid in the docstring; write tests alongside implementation. Use real PostgreSQL integration tests where relevant.
+- Owner reviews and approves merge; ChatGPT may execute the approved squash merge. Never deploy without explicit approval.
+- For interactive server administration give one command at a time, explain it, and wait for the result.
+- Explain relevant HTMX attributes and fragment contracts when introduced.
 
 ## Naming and responsibility boundaries
 
@@ -58,10 +59,10 @@ Read `README.md`, `docs/architecture.md`, `docs/implementation-plan.md`, and the
 
 ## Mandatory public deployment security gate
 
-- The real dashboard is **single-user, private-access, Internet-reachable**: no open registration and no multi-user/role-management implementation is required.
+- The initial deployment is private-access and Internet-reachable, with manual enrollment. Existing multi-user RBAC is retained; future self-registration and advanced security features are deferred under issue #20.
 - Local development with fictional fixtures is permitted without production authentication. **Never deploy an unauthenticated app publicly with private data or working action endpoints.**
 - Before Internet exposure, verify HTTPS and an effective login/access gate on *every* route, including HTMX partial endpoints and APIs; prevent bypass to the app listener.
-- Use the current **mTLS client-certificate** access requirement, enforced at the HTTPS reverse proxy, for production. Do not assume Nginx is installed or generate credentials. The human will approve hosting, certificate issuance/renewal/revocation, and client key import. There is no public signup, and unmanaged-device access is not a requirement.
+- Use the current **mTLS client-certificate** access requirement, enforced at the HTTPS reverse proxy, for production. Do not assume Nginx is installed or generate credentials. The human will approve hosting, certificate issuance/renewal/revocation, and client key import. No public signup in the initial milestone; unmanaged-device access is not a requirement.
 - No secrets or client private keys in git, HTML, JS, screenshots or logs. Use only approved private server configuration and individual device credentials; a trust/CA certificate may be public.
-- All state-changing operations must use non-GET requests and appropriate CSRF and input validation protections, even behind Basic Authentication.
+- All state-changing operations must use non-GET requests and appropriate CSRF and input validation protections, even behind mTLS.
 - Treat deployment/authentication as a separate reviewable slice; test anonymous rejection and successful authenticated access before reporting it as safe.
