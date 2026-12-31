@@ -1,6 +1,6 @@
 # MVP implementation plan
 
-Status: proposed in PR #1, pending human review. The runnable application does not exist yet. Deliver individual slices through reviewable PRs after the planning PR is approved.
+Status: historical MVP plan, with development workflow updated 2026-12-31. Current implementation status is tracked in GitHub issues and merged PRs. Deliver individual slices through reviewable PRs.
 
 ## Working technical decision (2026-10-26)
 
@@ -13,19 +13,11 @@ Rationale:
 - Start with fictional fixtures; no real private connectors, external writes, or background agent machinery in the first slice.
 - **Internet-facing release requires single-user authentication** even though no registration or multi-user management is planned. The working choice is **mTLS with client certificates on owner-controlled devices**, enforced by a reverse proxy; confirm the actual hosting, certificate issuance and revocation design before release. See `docs/architecture.md` §11 and issue #20.
 
-## Development ownership: human-led logic, AI-assisted scaffolding
+## Development ownership: direct collaboration with ChatGPT (2026-12-31)
 
-**Human developer owns** the domain model, architectural choices, business rules, integration semantics, acceptance criteria, and implementation of substantive logic. The assistant may provide explanations, focused code-review, debugging and paired incremental implementation.
+The owner approves architecture, business rules, algorithms and acceptance criteria. ChatGPT directly implements agreed slices, including substantive logic, writes tests, commits, opens PRs, checks CI and fixes defects. Separate coding agents are optional only on explicit request; do not default to generating delegation prompts. Owner approval is required before squash merge or production deployment; ChatGPT may execute an approved merge. See AGENTS.md for the delivery contract.
 
-**Coding agents may prepare**, only within the assigned issue:
-- a minimal runnable project skeleton and configuration;
-- responsive HTML templates and CSS (and narrowly scoped HTMX attributes);
-- signatures, docstrings, type hints and explicit `NotImplementedError` / safe fixture-backed stubs *where a specific upcoming function has been approved*;
-- mechanical documentation, formatting, non-domain boilerplate, and test harnesses.
-
-**Agents must not** independently invent business rules, implement scheduling/recommendation decisions, connect private data, dispatch agents, or fill stubbed domain logic unless explicitly authorized in that issue. An attractive UI must not claim incomplete functions are working. The user reviews code and approves merging; agents must not merge.
-
-Avoid generating a broad speculative architecture with dozens of empty functions. Build a small working vertical slice, then agree on the next seam. Include short annotations explaining HTMX to a developer who has not used it before.
+The historical slice table below describes scope, not assignment of implementation to separate agents or the owner. Its older ownership labels are superseded by this workflow. Preserve the agreed technical stack and domain boundaries.
 
 ## Framework portability and learning experiment (2026-10-27)
 
@@ -73,7 +65,7 @@ These references are historical review inputs, not evidence of an updated compat
 
 ## Vertical delivery sequence (proposed, adjust before each slice)
 
-Each slice should deliver a small, independently understandable outcome. Build **one issue per PR**. Domain-related slices are human-led or require explicit opt-in before delegation.
+Each slice should deliver a small, independently understandable outcome. Build **one issue per PR**. Domain-related slices are jointly specified and directly implemented by ChatGPT after owner approval.
 
 | Order | Slice | Ownership / observable result |
 |---:|---|---|
@@ -124,10 +116,10 @@ An authorized deterministic policy layer still controls access to data, sends, e
 
 ## Deliberately deferred
 
-Autonomous dispatch/executor, private integrations, full scheduling, automatic dependency resolution, external writes, generalized ingestion and multi-user support. These require independent decisions and explicit authorization.
+Autonomous dispatch/executor, private integrations, full scheduling, automatic dependency resolution, external writes, generalized ingestion and additional multi-user features beyond existing RBAC. These require independent decisions and explicit authorization.
 
-**Authentication is not deferred beyond public deployment:** the fixture-based shell may be tested locally, but any Internet-exposed instance with real data or actions MUST be gated behind working and tested single-user **mTLS** authentication, HTTPS, and access-control/CSRF protections before going live. Implementation is a dedicated security/deployment issue (not an unreviewed addition to issue #2). The server framework choice and the gateway choice are independent.
+**Authentication is not deferred beyond public deployment:** the fixture-based shell may be tested locally, but any Internet-exposed instance with real data or actions MUST be gated behind working and tested **mTLS** authentication, HTTPS, and access-control/CSRF protections before going live. Implementation is a dedicated security/deployment issue (not an unreviewed addition to issue #2). The server framework choice and the gateway choice are independent.
 
 ## Implementation gate
 
-Do not start issue #2 until PR #1 is reviewed/merged; the working first-slice stack is Bottle + Jinja2 + HTMX, subject to the human's final review of the implementation issue. The MVP scope and stack may be revised after the first functional prototype.
+Use current GitHub issues and merged PRs for sequencing; the historical first-slice stack is Bottle + Jinja2 + HTMX. Verify current code before implementation. The MVP scope and stack may be revised after the first functional prototype.
