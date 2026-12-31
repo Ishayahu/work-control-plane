@@ -1,0 +1,49 @@
+name: Apache source groups experiment
+on:
+  push:
+    branches: [research/apache-mod-ssl-groups]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  experiment:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [original, patched]
+    env:
+      WCP_TLS_ISOLATED_CI: "1"
+      WCP_TEST_VHOST_CONF: /opt/httpd/conf/vhosts.conf
+      WCP_TEST_PORTS_CONF: /opt/httpd/conf/ports.conf
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: |
+          apt-get update
+          apt-get install -y build-essential ca-certificates curl libapr1-dev libaprutil1-dev libpcre2-dev libssl-dev openssl python3 patch
+      - name: Build Apache 2.4.67
+        run: |
+          curl -fSL https://archive.apache.org/dist/httpd/httpd-2.4.67.tar.gz -o /tmp/httpd.tar.gz
+          tar -xzf /tmp/httpd.tar.gz -C /tmp
+          cd /tmp/httpd-2.4.67
+          if [ "${{ matrix.variant }}" = patched ]; then
+            patch -p1 --fuzz=0 < "$GITHUB_WORKSPACE/patches/apache/2.4.67-vhost-groups.patch"
+          fi
+          ./configure --prefix=/opt/httpd --enable-ssl --enable-so --with-mpm=prefork
+          make -j2
+          make install
+          /opt/httpd/bin/httpd -V
+          openssl version
+      - name: Configure isolated server
+        run: |
+          sed -i -e '/^Listen /d' -e 's/^User .*/User www-data/' -e 's/^Group .*/Group www-data/' /opt/httpd/conf/httpd.conf
+          printf '\nServerName localhost\nInclude conf/ports.conf\nInclude conf/vhosts.conf\n' >> /opt/httpd/conf/httpd.conf
+          ln -s /opt/httpd/bin/apachectl /usr/local/bin/apache2ctl
+      - name: Shared-port regression
+        run: python3 tests/tls/test_tls.py
+      - name: Diagnostics
+        if: always()
+        run: |
+          cat /opt/httpd/logs/error_log || true
