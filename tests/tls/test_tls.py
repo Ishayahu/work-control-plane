@@ -62,7 +62,7 @@ class TLS(unittest.TestCase):
             d=p/directory
             d.mkdir(mode=0o755)
             (d/"index.html").write_text(marker)
-        Path("/etc/apache2/sites-enabled/000-wcp-test.conf").write_text(f"""<VirtualHost *:443>
+        Path(os.environ.get("WCP_TEST_VHOST_CONF", "/etc/apache2/sites-enabled/000-wcp-test.conf")).write_text(f"""<VirtualHost *:443>
 ServerName default.test
 DocumentRoot "{p}/default"
 SSLEngine on
@@ -73,11 +73,11 @@ SSLVerifyClient none
 Require all granted
 </Directory>
 </VirtualHost>
-""" + (ROOT/"deploy/apache/wcp-tls.conf").read_text().replace("*:443", "*:8443"))
+""" + (ROOT/"deploy/apache/wcp-tls.conf").read_text())
         os.environ.update(WCP_HOST=HOST,WCP_DOCROOT=str(p/"protected"),
                           WCP_SERVER_CERT=str(p/"server.pem"),WCP_SERVER_KEY=str(p/"server.key"),
                           WCP_CLIENT_CA=str(p/"ca.pem"))
-        Path("/etc/apache2/ports.conf").write_text("Listen 443\nListen 8443\n")
+        Path(os.environ.get("WCP_TEST_PORTS_CONF", "/etc/apache2/ports.conf")).write_text("Listen 443\n")
         checked("apache2ctl","configtest")
         checked("apache2ctl","start")
         cls.addClassCleanup(lambda: run("apache2ctl","stop"))
@@ -88,7 +88,7 @@ Require all granted
 
     @classmethod
     def probe(cls, cert="client", group=GROUP, cipher=CIPHER,
-              protocol="-tls1_3", sni=HOST, host=HOST, extra=(), port=8443):
+              protocol="-tls1_3", sni=HOST, host=HOST, extra=(), port=443):
         """Mermaid: flowchart TD; A[Set TLS constraints] --> B[Verify server and connect] --> C[Send HTTP request] --> D[Capture result]."""
         args=["openssl","s_client","-connect",f"127.0.0.1:{port}",
               "-servername",sni,"-verify_hostname",sni,"-verify_return_error",
