@@ -44,6 +44,25 @@ jobs:
           finally:
               TLS.doClassCleanups()
           PY
+      - name: Prepare official Apache Perl SSL tests
+        run: |
+          apt-get install -y git libapache-test-perl libwww-perl liblwp-protocol-https-perl libio-socket-ssl-perl libcrypt-ssleay-perl
+          git clone --recurse-submodule https://github.com/apache/httpd-tests.git /tmp/httpd-tests
+          cd /tmp/httpd-tests
+          git rev-parse HEAD
+          git submodule status
+          . /etc/apache2/envvars
+          perl Makefile.PL -apxs /usr/bin/apxs
+      - name: Official SSL tests on original module
+        run: |
+          cd /tmp/httpd-tests
+          . /etc/apache2/envvars
+          set +e
+          t/TEST -httpd /usr/sbin/apache2 -ssl t/ssl > /tmp/upstream-original.log 2>&1
+          result=$?
+          cat /tmp/upstream-original.log
+          echo "$result" > /tmp/upstream-original.status
+          t/TEST -stop
       - name: Compile only patched mod_ssl
         run: |
           cd /tmp/apache-source/apache2-*/
@@ -77,6 +96,22 @@ jobs:
           grep -F 'ssl_module (shared)' /tmp/apache-modules
       - name: Full shared-port regression with patched module
         run: python3 tests/tls/test_tls.py
+      - name: Official SSL tests on patched module
+        if: always()
+        run: |
+          test -f /tmp/upstream-original.status
+          test -f /tmp/patched-mod_ssl.so
+          cmp /usr/lib/apache2/modules/mod_ssl.so /tmp/patched-mod_ssl.so
+          cd /tmp/httpd-tests
+          . /etc/apache2/envvars
+          t/TEST -clean
+          set +e
+          t/TEST -httpd /usr/sbin/apache2 -ssl t/ssl > /tmp/upstream-patched.log 2>&1
+          result=$?
+          cat /tmp/upstream-patched.log
+          echo "Original exit: $(cat /tmp/upstream-original.status); patched exit: $result"
+          t/TEST -stop
+          test "$result" -eq 0 && test "$(cat /tmp/upstream-original.status)" -eq 0
       - name: Diagnostics
         if: always()
         run: cat /var/log/apache2/error.log || true
