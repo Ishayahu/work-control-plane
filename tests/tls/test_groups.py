@@ -3,48 +3,71 @@ import re
 import time
 import unittest
 from pathlib import Path
-from test_tls import TLS, checked, run
+import test_tls
+from test_tls import checked, run
+import os
 
 class Groups(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        TLS.setUpClass()
-        cls.addClassCleanup(TLS.doClassCleanups)
-        cls.p = TLS.p
+        # Reuse PKI generation without starting the legacy server.
+        from unittest.mock import patch
+        with patch.object(test_tls, "checked", side_effect=lambda *args: "" if args[0]=="apache2ctl" else checked(*args)), patch.object(test_tls.TLS, "probe", return_value=type("Control", (), {"stdout":test_tls.MARKER,"returncode":0})()):
+            test_tls.TLS.setUpClass()
+        cls.addClassCleanup(test_tls.TLS.doClassCleanups)
+        cls.p = test_tls.TLS.p
         cls.conf = Path("/etc/apache2/sites-enabled/000-wcp-test.conf")
+        cls.global_mode = os.environ.get("GROUPS_GLOBAL") == "1"
+        cls.configs = {}
+        configs = [
+            ("", "SSLOpenSSLConfCmd Groups X25519MLKEM768", "", False),
+            ("SSLOpenSSLConfCmd Groups X25519", "SSLOpenSSLConfCmd Groups P-256", "", False),
+            ("SSLOpenSSLConfCmd Groups X25519", "SSLOpenSSLConfCmd Groups P-256", "", True),
+            ("", "SSLOpenSSLConfCmd Groups P-256", "", False),
+            ("SSLOpenSSLConfCmd Groups P-256", "", "", False),
+            ("", "SSLOpenSSLConfCmd Groups X25519\nSSLOpenSSLConfCmd Groups P-256", "", False),
+            ("", "SSLOpenSSLConfCmd Curves P-256", "", False),
+            ("", "SSLOpenSSLConfCmd Groups X25519\nSSLOpenSSLConfCmd Curves P-256", "", False),
+            ("", "ServerAlias alias.test\nSSLOpenSSLConfCmd Groups P-256", "", False),
+        ]
+        if cls.global_mode:
+            g="SSLOpenSSLConfCmd Groups X25519"
+            configs=[("", "", g, False), ("", "SSLOpenSSLConfCmd Groups P-256", g, False)]
+        parts=[]
+        for port, key in enumerate(configs, 8441):
+            cls.configs[key]=port
+            parts.append(cls.render(port, *key))
+        cls.conf.write_text((g+"\n" if cls.global_mode else "")+"".join(parts))
+        Path("/etc/apache2/ports.conf").write_text("".join(f"Listen {p}\n" for p in cls.configs.values()))
+        checked("apache2ctl", "configtest")
+        checked("apache2ctl", "start")
+        time.sleep(1)
 
     def configure(self, a="", b="", global_groups="", reverse=False):
-        """Mermaid: flowchart TD; A[Stop server] --> B[Write vhosts] --> C[Validate] --> D[Start]."""
-        run("apache2ctl", "stop")
-        for _ in range(50):
-            if run("pgrep", "-x", "apache2").returncode != 0:
-                break
-            time.sleep(.1)
-        else:
-            self.fail("Apache did not stop")
+        self.port=self.configs[(a,b,global_groups,reverse)]
+
+    @classmethod
+    def render(cls, port, a, b, global_groups, reverse):
         def vhost(name, directory, directives):
-            return f"""<VirtualHost *:443>
+            return f"""<VirtualHost *:{port}>
 ServerName {name}
-DocumentRoot "{self.p}/{directory}"
+DocumentRoot "{cls.p}/{directory}"
 SSLEngine on
-SSLCertificateFile "{self.p}/server.pem"
-SSLCertificateKeyFile "{self.p}/server.key"
+SSLCertificateFile "{cls.p}/server.pem"
+SSLCertificateKeyFile "{cls.p}/server.key"
 SSLVerifyClient none
 {directives}
-<Directory "{self.p}/{directory}">
+<Directory "{cls.p}/{directory}">
 Require all granted
 </Directory>
 </VirtualHost>
 """
         hosts = [vhost("default.test", "default", a),
                  vhost("wcp.test", "protected", b)]
-        self.conf.write_text(global_groups+"\n"+"".join(hosts[::-1] if reverse else hosts))
-        checked("apache2ctl", "configtest")
-        checked("apache2ctl", "start")
-        time.sleep(.3)
+        return "".join(hosts[::-1] if reverse else hosts)
 
     def probe(self, group, host="wcp.test", sni=None, protocol="-tls1_3", extra=()):
-        args = ["openssl", "s_client", "-connect", "127.0.0.1:443",
+        args = ["openssl", "s_client", "-connect", f"127.0.0.1:{self.port}",
                 "-CAfile", str(self.p/"ca.pem"), "-verify_return_error",
                 "-verify_hostname", host, protocol, "-groups", group,
                 "-brief", "-ign_eof"]
@@ -142,4 +165,8 @@ Require all granted
         self.accept("X25519:P-256", negotiated="prime256v1")
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    names = unittest.defaultTestLoader.getTestCaseNames(Groups)
+    global_mode = os.environ.get("GROUPS_GLOBAL") == "1"
+    names = [n for n in names if (n in ("test_A08", "test_A09")) == global_mode]
+    result = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(Groups(n) for n in names))
+    raise SystemExit(2 if result.errors or result.testsRun != len(names) else int(not result.wasSuccessful()))
