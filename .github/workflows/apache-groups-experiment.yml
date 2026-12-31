@@ -49,7 +49,7 @@ jobs:
           cd /tmp/apache-source/apache2-*/
           patch -p1 --fuzz=0 < "$GITHUB_WORKSPACE/patches/apache/2.4.67-vhost-groups.patch"
           ./configure --enable-ssl=shared --enable-so --with-mpm=prefork --with-apr=/usr/bin/apr-1-config --with-apr-util=/usr/bin/apu-1-config
-          make -C modules/ssl -j2
+          make -C modules/ssl -j2 shared-build
           module=modules/ssl/.libs/mod_ssl.so
           test -s "$module"
           strings "$module" > /tmp/patched-module.strings
