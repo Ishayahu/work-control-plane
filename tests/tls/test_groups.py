@@ -8,14 +8,10 @@ from test_tls import checked, run
 import os
 
 class Groups(unittest.TestCase):
+    prepare_pki = classmethod(test_tls.TLS.prepare_pki.__func__)
     @classmethod
     def setUpClass(cls):
-        # Reuse PKI generation without starting the legacy server.
-        from unittest.mock import patch
-        with patch.object(test_tls, "checked", side_effect=lambda *args: "" if args[0]=="apache2ctl" else checked(*args)), patch.object(test_tls.TLS, "probe", return_value=type("Control", (), {"stdout":test_tls.MARKER,"returncode":0})()):
-            test_tls.TLS.setUpClass()
-        cls.addClassCleanup(test_tls.TLS.doClassCleanups)
-        cls.p = test_tls.TLS.p
+        cls.prepare_pki()
         cls.conf = Path("/etc/apache2/sites-enabled/000-wcp-test.conf")
         cls.global_mode = os.environ.get("GROUPS_GLOBAL") == "1"
         cls.configs = {}
@@ -41,6 +37,7 @@ class Groups(unittest.TestCase):
         Path("/etc/apache2/ports.conf").write_text("".join(f"Listen {p}\n" for p in cls.configs.values()))
         checked("apache2ctl", "configtest")
         checked("apache2ctl", "start")
+        cls.addClassCleanup(lambda: run("apache2ctl", "stop"))
         time.sleep(1)
 
     def configure(self, a="", b="", global_groups="", reverse=False):
