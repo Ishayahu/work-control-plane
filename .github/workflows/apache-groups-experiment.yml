@@ -59,6 +59,8 @@ jobs:
           {
             echo 'ServerName localhost'
             echo 'ServerRoot /etc/apache2'
+            echo 'ErrorLog /dev/stderr'
+            echo 'PidFile /tmp/upstream-httpd.pid'
             cat /etc/apache2/mods-enabled/*.load
             echo 'TypesConfig /etc/mime.types'
           } > /tmp/upstream-httpd.conf
