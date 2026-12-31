@@ -47,12 +47,22 @@ jobs:
       - name: Targeted scenarios on original module
         run: |
           set +e
-          python3 tests/tls/test_groups.py > /tmp/groups-original.log 2>&1
-          result=$?
-          cat /tmp/groups-original.log
+          result=0
+          for mode in 0 1; do
+            GROUPS_GLOBAL=$mode python3 tests/tls/test_groups.py > /tmp/groups-original-$mode.log 2>&1
+            rc=$?
+            cat /tmp/groups-original-$mode.log
+            expected=18
+            if [ "$mode" = 1 ]; then expected=2; fi
+            if ! grep -E "Ran $expected tests" /tmp/groups-original-$mode.log; then rc=2; fi
+            if [ "$rc" -gt "$result" ]; then result=$rc; fi
+            rm -f /etc/apache2/sites-enabled/000-wcp-test.conf
+            sleep 1
+          done
           echo "$result" > /tmp/groups-original.status
-          grep -E 'Ran 20 tests' /tmp/groups-original.log || exit 2
-          rm -f /etc/apache2/sites-enabled/000-wcp-test.conf
+          if [ "$result" -eq 2 ]; then exit 2; fi
+          exit 0
+
       - name: Compile only patched mod_ssl
         run: |
           cd /tmp/apache-source/apache2-*/
@@ -68,13 +78,13 @@ jobs:
         id: replace_module
         run: |
           apache2ctl stop || true
-          if pgrep -x apache2; then
+          if ps -C apache2 -o stat= | grep -q '^[^Z]'; then
             for i in 1 2 3 4 5; do
               sleep 1
-              if ! pgrep -x apache2; then break; fi
+              if ! ps -C apache2 -o stat= | grep -q '^[^Z]'; then break; fi
             done
           fi
-          ! pgrep -x apache2
+          if ps -C apache2 -o stat= | grep -q '^[^Z]'; then exit 2; fi
           module=/usr/lib/apache2/modules/mod_ssl.so
           cp "$module" /tmp/original-mod_ssl.so
           sha256sum "$module" /tmp/patched-mod_ssl.so
@@ -91,12 +101,22 @@ jobs:
         if: ${{ !cancelled() && steps.replace_module.outcome == 'success' }}
         run: |
           set +e
-          python3 tests/tls/test_groups.py > /tmp/groups-patched.log 2>&1
-          result=$?
-          cat /tmp/groups-patched.log
-          grep -E 'Ran 20 tests' /tmp/groups-patched.log || exit 2
+          result=0
+          for mode in 0 1; do
+            GROUPS_GLOBAL=$mode python3 tests/tls/test_groups.py > /tmp/groups-patched-$mode.log 2>&1
+            rc=$?
+            cat /tmp/groups-patched-$mode.log
+            expected=18
+            if [ "$mode" = 1 ]; then expected=2; fi
+            if ! grep -E "Ran $expected tests" /tmp/groups-patched-$mode.log; then rc=2; fi
+            if [ "$rc" -gt "$result" ]; then result=$rc; fi
+            rm -f /etc/apache2/sites-enabled/000-wcp-test.conf
+            sleep 1
+          done
+          echo "$result" > /tmp/groups-patched.status
           echo "Original exit: $(cat /tmp/groups-original.status); patched exit: $result"
           exit "$result"
+
       - name: Diagnostics
         if: always()
         run: cat /var/log/apache2/error.log || true
