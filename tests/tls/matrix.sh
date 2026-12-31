@@ -13,7 +13,7 @@ stop() {
     sleep 1
   done
   if ps -C httpd -o stat= | grep -q '^[^Z]'; then echo "Apache did not stop"; return 2; fi
-  rm -f /etc/apache2/sites-enabled/000-wcp-test.conf
+  rm -f /tmp/wcp-httpd.pid /etc/apache2/sites-enabled/000-wcp-test.conf
 }
 compile_module() {
   cd "$src"
@@ -49,6 +49,7 @@ build)
   make install
   mkdir -p /etc/apache2/sites-enabled /var/log/apache2
   touch /etc/apache2/ports.conf
+  mkdir -p "$prefix/logs"
   cat >/usr/local/bin/apache2ctl <<'EOF'
 #!/bin/sh
 case "$1" in
@@ -63,7 +64,7 @@ EOF
     echo "ServerName localhost"
     echo "PidFile /tmp/wcp-httpd.pid"
     echo "ErrorLog /var/log/apache2/error.log"
-    echo "LogLevel warn"
+    echo "LogLevel debug"
     for m in mpm_prefork unixd authn_core authz_core authz_host log_config mime dir env setenvif socache_shmcb ssl proxy proxy_http cgi; do
       if [[ -f "$prefix/modules/mod_$m.so" ]]; then echo "LoadModule ${m}_module modules/mod_$m.so"; fi
     done
@@ -93,6 +94,7 @@ original|patched)
     if (( rc > result )); then result=$rc; fi
   done
   stop
+  cp /var/log/apache2/error.log "$logs/$variant-error.log"
   echo "$result" >"$logs/$variant.status"
   if [[ "$variant" == original && "$result" == 1 ]]; then exit 0; fi
   exit "$result"
@@ -106,12 +108,13 @@ patch)
   if cmp -s "$logs/original-mod_ssl.so" modules/ssl/.libs/mod_ssl.so; then exit 2; fi
   install_module
   ;;
-fault)
+fault|guard)
   cd "$src"
-  kernel=modules/ssl/ssl_engine_kernel.c
+  kernel="$src/modules/ssl/ssl_engine_kernel.c"
   cp "$kernel" /tmp/wcp-kernel-patched.c
   cp "$module" /tmp/wcp-module-patched.so
   trap 'cp /tmp/wcp-kernel-patched.c "$kernel"; stop; cp /tmp/wcp-module-patched.so "$module"' EXIT
+  if [[ "$1" == fault ]]; then
   # F02: force failure only at the newly introduced API call; verify log and fallback.
   python3 - <<'PY'
 from pathlib import Path
@@ -123,6 +126,7 @@ p.write_text(s.replace(old,"1 /* forced failure, test build only */"))
 PY
   compile_module
   install_module
+  cp /var/log/apache2/error.log "$logs/pre-fault-error.log"
   : > /var/log/apache2/error.log
   cd "$GITHUB_WORKSPACE"
   PYTHONPATH=tests/tls python3 - <<'PY' | tee "$logs/F02.log"
@@ -137,6 +141,7 @@ finally:
 PY
   grep -F 'Failed to apply configured TLS groups' /var/log/apache2/error.log
   echo "F02 PASS (injected failure)" | tee "$logs/F02.status"
+  else
   cd "$src"
   # F03: force the feature guard off, using the same headers/library.
   python3 - <<'PY'
@@ -151,6 +156,7 @@ PY
   strings modules/ssl/.libs/mod_ssl.so >"$logs/guard-disabled.strings"
   if grep -Fq 'Failed to apply configured TLS groups' "$logs/guard-disabled.strings"; then exit 1; fi
   echo "F03 PASS (guard-disabled compilation; not a legacy library test)" | tee "$logs/F03.status"
+  fi
   ;;
 *) exit 2;;
 esac

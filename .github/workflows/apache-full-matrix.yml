@@ -21,17 +21,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build isolated original
+        id: build
         run: bash tests/tls/matrix.sh build
       - name: Original A–F runtime scenarios
         run: bash tests/tls/matrix.sh original
       - name: Compile and install patched module
+        id: patch
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash tests/tls/matrix.sh patch
       - name: Patched A–F runtime scenarios
         id: patched
+        if: ${{ !cancelled() && steps.patch.outcome == 'success' }}
         run: bash tests/tls/matrix.sh patched
-      - name: F02 fault injection and F03 guard compilation
-        if: ${{ !cancelled() && steps.patched.outcome != 'skipped' }}
+      - name: F02 fault injection
+        if: ${{ !cancelled() && steps.patch.outcome == 'success' }}
         run: bash tests/tls/matrix.sh fault
+      - name: F03 guard compilation
+        if: ${{ !cancelled() && steps.patch.outcome == 'success' }}
+        run: bash tests/tls/matrix.sh guard
       - name: Diagnostics
         if: always()
         run: |

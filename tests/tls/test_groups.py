@@ -36,9 +36,13 @@ class Groups(unittest.TestCase):
         cls.conf.write_text((g+"\n" if cls.global_mode else "")+"".join(parts))
         Path("/etc/apache2/ports.conf").write_text("".join(f"Listen {p}\n" for p in cls.configs.values()))
         checked("apache2ctl", "configtest")
-        checked("apache2ctl", "start")
-        cls.addClassCleanup(lambda: run("apache2ctl", "stop"))
-        time.sleep(1)
+        if os.environ.get("APACHE_VERSION"):
+            from matrix_server import start
+            start(cls, list(cls.configs.values()))
+        else:
+            checked("apache2ctl", "start")
+            cls.addClassCleanup(lambda: run("apache2ctl", "stop"))
+            time.sleep(1)
 
     def configure(self, a="", b="", global_groups="", reverse=False):
         self.port=self.configs[(a,b,global_groups,reverse)]
@@ -69,7 +73,8 @@ Require all granted
                 "-verify_hostname", host, protocol, "-groups", group,
                 "-brief", "-ign_eof"]
         args += ["-noservername"] if sni == "" else ["-servername", sni or host]
-        return run(*args, *extra, input=f"GET /index.html HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n")
+        from matrix_server import verify_transport
+        return verify_transport(run(*args, *extra, input=f"GET /index.html HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"))
 
     def accept(self, group, host="wcp.test", negotiated=None, **kw):
         r = self.probe(group, host, **kw)

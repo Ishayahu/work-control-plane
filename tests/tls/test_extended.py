@@ -63,7 +63,7 @@ SSLOptions +StdEnvVars
 {extra}
 </VirtualHost>
 """
-        default="SSLOpenSSLConfCmd Groups X25519"
+        default="SSLOpenSSLConfCmd Groups X25519:P-256:P-384"
         target="SSLOpenSSLConfCmd Groups P-256"
         auth="SSLVerifyClient require"
         # Backend client identity bundle includes private key; fixture only.
@@ -74,14 +74,13 @@ SSLOptions +StdEnvVars
           8461:(default,target+"\n"+auth),
           8462:(default,target+"\n"+auth+f'\nSSLCARevocationFile "{p}/crl.pem"\nSSLCARevocationCheck leaf'),
           8463:(default+"\n"+auth,target+"\n"+auth+f'\nSSLCACertificateFile "{p}/foreign.pem"'),
-          8464:(default,target+"\nSSLSessionTickets on"),
+          8464:("SSLOpenSSLConfCmd Groups X25519",target+"\nSSLSessionTickets on"),
           8465:(default,target+"\n"+auth),
           8466:(default,target+f"""
 <Location /echo.cgi>
 SSLVerifyClient require
 SSLVerifyDepth 1
 </Location>
-SSLInsecureRenegotiation off
 """),
           8467:(default,target+f"""
 SSLProxyEngine on
@@ -101,9 +100,8 @@ ProxyPass /private/ https://127.0.0.1:8469/
         cls.ports.write_text("".join(f"Listen {port}\n" for port in [*pairs,8468,8469]))
         cls.conf.write_text(conf)
         checked("apache2ctl","configtest")
-        checked("apache2ctl","start")
-        cls.addClassCleanup(lambda:run("apache2ctl","stop"))
-        time.sleep(1)
+        from matrix_server import start
+        start(cls, [*pairs,8468,8469])
 
     def probe(self,port=8461,cert="client",host="wcp.test",group="P-256:P-384",
               protocol="-tls1_3",extra=(),request=None,brief=True):
@@ -113,7 +111,8 @@ ProxyPass /private/ https://127.0.0.1:8469/
         if brief: args+=["-brief"]
         if cert:
             args+=["-cert",str(self.p/(cert+".pem")),"-key",str(self.p/(cert+".key"))]
-        return run(*args,*extra,input=request or f"GET /index.html HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n")
+        from matrix_server import verify_transport
+        return verify_transport(run(*args,*extra,input=request or f"GET /index.html HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"))
 
     def good(self,r,marker="WCP_PROTECTED_TEST"):
         self.assertEqual(r.returncode,0,r.stderr)
@@ -215,19 +214,30 @@ ProxyPass /private/ https://127.0.0.1:8469/
         self.assertIn("CN=client",r.stdout)
 
     def test_F01(self):
+        import subprocess
         original=self.conf.read_text()
+        invalid=original.replace("Groups P-256","Groups WCP_NOT_A_REAL_GROUP",1)
+        self.assertNotEqual(original,invalid)
+        # Independent foreground process on unused ports and distinct PID/cache.
+        invalid=re.sub(r"(?<=\*:)846([1-9])",r"856\1",invalid)
+        invalid=invalid.replace("/tmp/wcp-extended-cache","/tmp/wcp-invalid-cache")
+        base=Path("/etc/apache2/httpd.conf").read_text()
+        base=re.sub(r"(?m)^Include /etc/apache2/ports.conf$","",base)
+        base=re.sub(r"(?m)^IncludeOptional /etc/apache2/sites-enabled/\*\.conf$","",base)
+        base=base.replace("/tmp/wcp-httpd.pid","/tmp/wcp-invalid.pid")
+        base=base.replace("/var/log/apache2/error.log",str(self.p/"invalid-error.log"))
+        config=self.p/"invalid.conf"
+        config.write_text(base+"\n"+"".join(f"Listen {p}\n" for p in range(8561,8570))+invalid)
+        proc=subprocess.Popen(["/opt/wcp-httpd/bin/httpd","-f",str(config),"-DFOREGROUND"],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         try:
-            self.conf.write_text(original.replace("Groups P-256","Groups WCP_NOT_A_REAL_GROUP",1))
-            r=run("apache2ctl","configtest")
-            # Some versions validate SSL_CONF at actual startup rather than -t.
-            if not r.returncode:
-                r=run("apache2ctl","graceful")
-                if not r.returncode:
-                    self.fail("Invalid group was not rejected by configtest or graceful")
-            self.assertRegex((r.stderr+r.stdout).lower(),r"groups|sslconf|sslopensslconfcmd")
-        finally:
-            self.conf.write_text(original)
-        checked("apache2ctl","configtest")
+            out,err=proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            proc.communicate(timeout=10)
+            self.fail("Invalid group accepted at startup")
+        log=self.p/"invalid-error.log"
+        self.assertNotEqual(proc.returncode,0)
+        self.assertRegex((out+err+(log.read_text() if log.exists() else "")).lower(),r"groups|sslconf|sslopensslconfcmd")
 
 if __name__=="__main__":
     result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Extended))
