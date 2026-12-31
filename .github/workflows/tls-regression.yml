@@ -1,0 +1,27 @@
+name: TLS regression
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apache-tls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: debian:trixie
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install real Apache and OpenSSL
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends apache2 openssl python3
+          a2enmod ssl
+          a2dissite 000-default
+          apache2ctl -v
+          openssl version
+      - name: Run TLS regression tests
+        run: python3 tests/tls/test_tls.py
+      - name: Apache diagnostics
+        if: failure()
+        run: cat /var/log/apache2/error.log || true
