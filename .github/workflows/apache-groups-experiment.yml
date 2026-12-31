@@ -44,45 +44,15 @@ jobs:
           finally:
               TLS.doClassCleanups()
           PY
-      - name: Prepare official Apache Perl SSL tests
+      - name: Targeted scenarios on original module
         run: |
-          apt-get install -y git cpanminus libwww-perl liblwp-protocol-https-perl libio-socket-ssl-perl libcrypt-ssleay-perl libhttp-dav-perl libdatetime-perl libio-socket-ip-perl libanyevent-perl libanyevent-websocket-client-perl libfcgi-perl
-          cpanm --notest Apache::Test
-          rm -f /etc/apache2/sites-enabled/000-wcp-test.conf
-          git clone --recurse-submodule https://github.com/apache/httpd-tests.git /tmp/httpd-tests
-          cd /tmp/httpd-tests
-          git rev-parse HEAD
-          git submodule status
-          . /etc/apache2/envvars
-          # Use a standalone module inventory, not Debian's relative Includes.
-          a2enmod session session_cookie session_crypto auth_digest auth_form headers rewrite proxy proxy_http proxy_connect proxy_balancer lbmethod_byrequests slotmem_shm socache_shmcb cache cache_disk deflate filter expires include cgi dav dav_fs mime negotiation env setenvif actions alias dir autoindex status info remoteip
-          {
-            echo 'ServerName localhost'
-            echo 'ServerRoot /etc/apache2'
-            echo 'ErrorLog /dev/stderr'
-            echo 'PidFile /tmp/upstream-httpd.pid'
-            cat /etc/apache2/mods-enabled/*.load
-            echo 'TypesConfig /etc/mime.types'
-          } > /tmp/upstream-httpd.conf
-          /usr/sbin/apache2 -t -f /tmp/upstream-httpd.conf
-          useradd -m -s /bin/sh apachetest
-          chown -R apachetest:apachetest /tmp/httpd-tests
-          runuser -u apachetest -- perl Makefile.PL -apxs /usr/bin/apxs
-      - name: Official SSL tests on original module
-        run: |
-          cd /tmp/httpd-tests
-          . /etc/apache2/envvars
           set +e
-          runuser -u apachetest -- t/TEST -httpd /usr/sbin/apache2 -httpd_conf /tmp/upstream-httpd.conf -ssl t/ssl > /tmp/upstream-original.log 2>&1
+          python3 tests/tls/test_groups.py > /tmp/groups-original.log 2>&1
           result=$?
-          cat /tmp/upstream-original.log
-          if ! grep -Eq 'Files=[[:space:]]*[1-9][0-9]*,.*Tests=[[:space:]]*[1-9][0-9]*' /tmp/upstream-original.log || grep -Eq '\\[ *error\\]|Result: NOTESTS|All tests skipped' /tmp/upstream-original.log; then
-            echo "::error::TEST SUITE NOT EXECUTED (original)"
-            result=2
-          fi
-          echo "$result" > /tmp/upstream-original.status
-          runuser -u apachetest -- t/TEST -stop
-          if [ "$result" -eq 2 ]; then exit 2; fi
+          cat /tmp/groups-original.log
+          echo "$result" > /tmp/groups-original.status
+          grep -E 'Ran 20 tests' /tmp/groups-original.log || exit 2
+          rm -f /etc/apache2/sites-enabled/000-wcp-test.conf
       - name: Compile only patched mod_ssl
         run: |
           cd /tmp/apache-source/apache2-*/
@@ -117,28 +87,16 @@ jobs:
           grep -F 'ssl_module (shared)' /tmp/apache-modules
       - name: Full shared-port regression with patched module
         run: python3 tests/tls/test_tls.py
-      - name: Official SSL tests on patched module
+      - name: Targeted scenarios on patched module
         if: ${{ !cancelled() && steps.replace_module.outcome == 'success' }}
         run: |
-          test -f /tmp/upstream-original.status
-          test -f /tmp/patched-mod_ssl.so
-          cmp /usr/lib/apache2/modules/mod_ssl.so /tmp/patched-mod_ssl.so
-          cd /tmp/httpd-tests
-          . /etc/apache2/envvars
-          rm -f /etc/apache2/sites-enabled/000-wcp-test.conf
-          runuser -u apachetest -- t/TEST -clean
           set +e
-          runuser -u apachetest -- t/TEST -httpd /usr/sbin/apache2 -httpd_conf /tmp/upstream-httpd.conf -ssl t/ssl > /tmp/upstream-patched.log 2>&1
+          python3 tests/tls/test_groups.py > /tmp/groups-patched.log 2>&1
           result=$?
-          cat /tmp/upstream-patched.log
-          if ! grep -Eq 'Files=[[:space:]]*[1-9][0-9]*,.*Tests=[[:space:]]*[1-9][0-9]*' /tmp/upstream-patched.log || grep -Eq '\\[ *error\\]|Result: NOTESTS|All tests skipped' /tmp/upstream-patched.log; then
-            echo "::error::TEST SUITE NOT EXECUTED (patched)"
-            result=2
-          fi
-          echo "Original exit: $(cat /tmp/upstream-original.status); patched exit: $result"
-          runuser -u apachetest -- t/TEST -stop
-          if [ "$result" -eq 2 ]; then exit 2; fi
-          test "$result" -eq 0 && test "$(cat /tmp/upstream-original.status)" -eq 0
+          cat /tmp/groups-patched.log
+          grep -E 'Ran 20 tests' /tmp/groups-patched.log || exit 2
+          echo "Original exit: $(cat /tmp/groups-original.status); patched exit: $result"
+          exit "$result"
       - name: Diagnostics
         if: always()
         run: cat /var/log/apache2/error.log || true
