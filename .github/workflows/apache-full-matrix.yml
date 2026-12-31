@@ -1,0 +1,44 @@
+name: Apache full groups matrix
+on:
+  push:
+    branches: [research/apache-mod-ssl-groups]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        apache: ['2.4.67', '2.4.72', 'trunk']
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: debian:trixie
+    env:
+      WCP_TLS_ISOLATED_CI: "1"
+      APACHE_VERSION: ${{ matrix.apache }}
+      TRUNK_SHA: d0d5444f60bbd9ca499a95ddb520b794e6d719e1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build isolated original
+        run: bash tests/tls/matrix.sh build
+      - name: Original A–F runtime scenarios
+        run: bash tests/tls/matrix.sh original
+      - name: Compile and install patched module
+        run: bash tests/tls/matrix.sh patch
+      - name: Patched A–F runtime scenarios
+        id: patched
+        run: bash tests/tls/matrix.sh patched
+      - name: F02 fault injection and F03 guard compilation
+        if: ${{ !cancelled() && steps.patched.outcome != 'skipped' }}
+        run: bash tests/tls/matrix.sh fault
+      - name: Diagnostics
+        if: always()
+        run: |
+          cat /var/log/apache2/error.log || true
+          cat /tmp/wcp-matrix/*.status || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tls-results-${{ matrix.apache }}
+          path: /tmp/wcp-matrix/
