@@ -1,4 +1,4 @@
-name: Apache source groups experiment
+name: Apache module groups experiment
 on:
   push:
     branches: [research/apache-mod-ssl-groups]
@@ -8,42 +8,75 @@ permissions:
 jobs:
   experiment:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     container: debian:trixie
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [original, patched]
     env:
       WCP_TLS_ISOLATED_CI: "1"
-      WCP_TEST_VHOST_CONF: /opt/httpd/conf/vhosts.conf
-      WCP_TEST_PORTS_CONF: /opt/httpd/conf/ports.conf
     steps:
       - uses: actions/checkout@v4
-      - name: Dependencies
+      - name: Install packaged Apache and matching build dependencies
         run: |
+          sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources
           apt-get update
-          apt-get install -y build-essential ca-certificates curl libapr1-dev libaprutil1-dev libpcre2-dev libssl-dev openssl python3 patch
-      - name: Build Apache 2.4.67
-        run: |
-          curl -fSL https://archive.apache.org/dist/httpd/httpd-2.4.67.tar.gz -o /tmp/httpd.tar.gz
-          tar -xzf /tmp/httpd.tar.gz -C /tmp
-          cd /tmp/httpd-2.4.67
-          if [ "${{ matrix.variant }}" = patched ]; then
-            patch -p1 --fuzz=0 < "$GITHUB_WORKSPACE/patches/apache/2.4.67-vhost-groups.patch"
-          fi
-          ./configure --prefix=/opt/httpd --enable-ssl --enable-so --with-mpm=prefork
-          make -j2
-          make install
-          /opt/httpd/bin/httpd -V
+          apt-get install -y apache2 apache2-dev openssl python3 build-essential binutils patch
+          version=$(dpkg-query -W -f='${Version}' apache2-bin)
+          apt-get build-dep -y "apache2=$version"
+          mkdir /tmp/apache-source
+          cd /tmp/apache-source
+          apt-get source "apache2=$version"
+          apache2ctl -v
           openssl version
-      - name: Configure isolated server
+          a2enmod ssl
+          a2dissite 000-default
+      - name: Confirm defect on original packaged module
         run: |
-          sed -i -e '/^Listen /d' -e 's/^User .*/User www-data/' -e 's/^Group .*/Group www-data/' /opt/httpd/conf/httpd.conf
-          printf '\nServerName localhost\nInclude conf/ports.conf\nInclude conf/vhosts.conf\n' >> /opt/httpd/conf/httpd.conf
-          ln -s /opt/httpd/bin/apachectl /usr/local/bin/apache2ctl
-      - name: Shared-port regression
+          python3 - <<'PY'
+          import sys
+          sys.path.insert(0, "tests/tls")
+          from test_tls import TLS, MARKER
+          try:
+              TLS.setUpClass()
+              r = TLS.probe(group="X25519")
+              print(r.stdout, r.stderr)
+              assert r.returncode == 0
+              assert MARKER in r.stdout and "HTTP/1.1 200" in r.stdout
+              assert "Peer Temp Key: X25519," in r.stderr
+          finally:
+              TLS.doClassCleanups()
+          PY
+      - name: Compile only patched mod_ssl
+        run: |
+          cd /tmp/apache-source/apache2-*/
+          patch -p1 --fuzz=0 < "$GITHUB_WORKSPACE/patches/apache/2.4.67-vhost-groups.patch"
+          ./configure --enable-ssl=shared --enable-so --with-mpm=prefork --with-apr=/usr/bin/apr-1-config --with-apr-util=/usr/bin/apu-1-config
+          make -C modules/ssl -j2
+          module=modules/ssl/.libs/mod_ssl.so
+          test -s "$module"
+          strings "$module" > /tmp/patched-module.strings
+          grep -F 'Failed to apply configured TLS groups' /tmp/patched-module.strings
+          cp "$module" /tmp/patched-mod_ssl.so
+      - name: Replace module and verify identity
+        run: |
+          apache2ctl stop || true
+          if pgrep -x apache2; then
+            for i in 1 2 3 4 5; do
+              sleep 1
+              if ! pgrep -x apache2; then break; fi
+            done
+          fi
+          ! pgrep -x apache2
+          module=/usr/lib/apache2/modules/mod_ssl.so
+          cp "$module" /tmp/original-mod_ssl.so
+          sha256sum "$module" /tmp/patched-mod_ssl.so
+          if cmp -s "$module" /tmp/patched-mod_ssl.so; then exit 1; fi
+          install -m 644 /tmp/patched-mod_ssl.so "$module"
+          cmp "$module" /tmp/patched-mod_ssl.so
+          # Previous ephemeral certificates have been removed by test cleanup.
+          rm -f /etc/apache2/sites-enabled/000-wcp-test.conf
+          apache2ctl -M > /tmp/apache-modules
+          grep -F 'ssl_module (shared)' /tmp/apache-modules
+      - name: Full shared-port regression with patched module
         run: python3 tests/tls/test_tls.py
       - name: Diagnostics
         if: always()
-        run: |
-          cat /opt/httpd/logs/error_log || true
+        run: cat /var/log/apache2/error.log || true
