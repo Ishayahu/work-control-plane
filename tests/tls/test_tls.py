@@ -23,7 +23,7 @@ def checked(*args):
 
 class TLS(unittest.TestCase):
     @classmethod
-    def setUpClass(cls):
+    def prepare_pki(cls):
         """Mermaid: flowchart TD; A[Generate ephemeral PKI] --> B[Configure Apache] --> C[Start and verify positive control]."""
         if os.environ.get("WCP_TLS_ISOLATED_CI") != "1" or os.environ.get("GITHUB_ACTIONS") != "true":
             raise unittest.SkipTest("Requires isolated GitHub Actions container")
@@ -62,6 +62,10 @@ class TLS(unittest.TestCase):
             d=p/directory
             d.mkdir(mode=0o755)
             (d/"index.html").write_text(marker)
+    @classmethod
+    def setUpClass(cls):
+        cls.prepare_pki()
+        p = cls.p
         Path(os.environ.get("WCP_TEST_VHOST_CONF", "/etc/apache2/sites-enabled/000-wcp-test.conf")).write_text(f"""<VirtualHost *:443>
 ServerName default.test
 DocumentRoot "{p}/default"
