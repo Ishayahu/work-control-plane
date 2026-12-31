@@ -1,7 +1,7 @@
 name: Apache full groups matrix
 on:
   push:
-    branches: [research/apache-mod-ssl-groups]
+    branches: [research/apache-mod-ssl-groups, research/apache-mod-ssl-groups-e01-control]
   workflow_dispatch:
 permissions:
   contents: read
