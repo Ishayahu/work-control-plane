@@ -33,7 +33,7 @@ class Groups(unittest.TestCase):
         for port, key in enumerate(configs, 8441):
             cls.configs[key]=port
             parts.append(cls.render(port, *key))
-        cls.conf.write_text("LogLevel ssl:debug\n"+(g+"\n" if cls.global_mode else "")+"".join(parts))
+        cls.conf.write_text((g+"\n" if cls.global_mode else "")+"".join(parts))
         Path("/etc/apache2/ports.conf").write_text("".join(f"Listen {p}\n" for p in cls.configs.values()))
         checked("apache2ctl", "configtest")
         checked("apache2ctl", "start")
@@ -158,11 +158,10 @@ Require all granted
     def test_B07(self):
         self.configure("", "SSLOpenSSLConfCmd Groups P-256")
         # TLS 1.2 supported_groups also constrains the ECDSA certificate curve.
-        for group in ("P-256", "P-256:P-384", "X25519:P-384", "P-384"):
-            r = self.probe(group, protocol="-tls1_2", extra=("-cipher", "ECDHE-ECDSA-AES256-GCM-SHA384", "-state"))
-            print("B07 diagnostic", group, "exit", r.returncode, r.stderr, r.stdout, flush=True)
-        self.accept("P-256", negotiated="prime256v1", protocol="-tls1_2", extra=("-cipher", "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384"))
-        self.reject("X25519", protocol="-tls1_2", extra=("-cipher", "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384"))
+        # Keep P-384 in both offers so the certificate is not the limiting factor.
+        extra = ("-cipher", "ECDHE-ECDSA-AES256-GCM-SHA384")
+        self.accept("P-256:P-384", negotiated="prime256v1", protocol="-tls1_2", extra=extra)
+        self.reject("X25519:P-384", protocol="-tls1_2", extra=extra)
     def test_B08(self):
         self.configure("", "SSLOpenSSLConfCmd Groups P-256")
         self.accept("X25519:P-256", negotiated="prime256v1")
