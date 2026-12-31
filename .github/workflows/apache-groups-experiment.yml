@@ -54,17 +54,24 @@ jobs:
           git rev-parse HEAD
           git submodule status
           . /etc/apache2/envvars
-          perl Makefile.PL -apxs /usr/bin/apxs
+          useradd -m -s /bin/sh apachetest
+          chown -R apachetest:apachetest /tmp/httpd-tests
+          runuser -u apachetest -- perl Makefile.PL -apxs /usr/bin/apxs
       - name: Official SSL tests on original module
         run: |
           cd /tmp/httpd-tests
           . /etc/apache2/envvars
           set +e
-          t/TEST -httpd /usr/sbin/apache2 -ssl t/ssl > /tmp/upstream-original.log 2>&1
+          runuser -u apachetest -- t/TEST -httpd /usr/sbin/apache2 -ssl t/ssl > /tmp/upstream-original.log 2>&1
           result=$?
           cat /tmp/upstream-original.log
+          if ! grep -Eq 'Files=[[:space:]]*[1-9][0-9]*,.*Tests=[[:space:]]*[1-9][0-9]*' /tmp/upstream-original.log || grep -Eq '\\[ *error\\]|Result: NOTESTS|All tests skipped' /tmp/upstream-original.log; then
+            echo "::error::TEST SUITE NOT EXECUTED (original)"
+            result=2
+          fi
           echo "$result" > /tmp/upstream-original.status
-          t/TEST -stop
+          runuser -u apachetest -- t/TEST -stop
+          if [ "$result" -eq 2 ]; then exit 2; fi
       - name: Compile only patched mod_ssl
         run: |
           cd /tmp/apache-source/apache2-*/
@@ -108,13 +115,18 @@ jobs:
           cd /tmp/httpd-tests
           . /etc/apache2/envvars
           rm -f /etc/apache2/sites-enabled/000-wcp-test.conf
-          t/TEST -clean
+          runuser -u apachetest -- t/TEST -clean
           set +e
-          t/TEST -httpd /usr/sbin/apache2 -ssl t/ssl > /tmp/upstream-patched.log 2>&1
+          runuser -u apachetest -- t/TEST -httpd /usr/sbin/apache2 -ssl t/ssl > /tmp/upstream-patched.log 2>&1
           result=$?
           cat /tmp/upstream-patched.log
+          if ! grep -Eq 'Files=[[:space:]]*[1-9][0-9]*,.*Tests=[[:space:]]*[1-9][0-9]*' /tmp/upstream-patched.log || grep -Eq '\\[ *error\\]|Result: NOTESTS|All tests skipped' /tmp/upstream-patched.log; then
+            echo "::error::TEST SUITE NOT EXECUTED (patched)"
+            result=2
+          fi
           echo "Original exit: $(cat /tmp/upstream-original.status); patched exit: $result"
-          t/TEST -stop
+          runuser -u apachetest -- t/TEST -stop
+          if [ "$result" -eq 2 ]; then exit 2; fi
           test "$result" -eq 0 && test "$(cat /tmp/upstream-original.status)" -eq 0
       - name: Diagnostics
         if: always()
