@@ -1,57 +1,6 @@
 --- a/modules/ssl/ssl_engine_kernel.c
 +++ b/modules/ssl/ssl_engine_kernel.c
-@@ -2207,7 +2207,8 @@
- 
-         if (sslcon->vhost_found) {
-             /* already found the vhost? */
--            return sslcon->vhost_found > 0 ? APR_SUCCESS : APR_NOTFOUND;
-+            return sslcon->vhost_found > 0 ? APR_SUCCESS :
-+                   sslcon->vhost_found == -2 ? APR_EGENERAL : APR_NOTFOUND;
-         }
-         sslcon->vhost_found = -1;
-         
-@@ -2215,8 +2216,13 @@
-             servername = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
-         }
-         if (servername) {
--            if (ap_vhost_iterate_given_conn(c, ssl_find_vhost,
--                                            (void *)servername)) {
-+            int rv = ap_vhost_iterate_given_conn(c, ssl_find_vhost,
-+                                                 (void *)servername);
-+            if (rv < 0) {
-+                sslcon->vhost_found = -2;
-+                return APR_EGENERAL;
-+            }
-+            if (rv > 0) {
-                 ap_log_cerror(APLOG_MARK, APLOG_DEBUG, 0, c, APLOGNO(02043)
-                               "SSL virtual host for servername %s found",
-                               servername);
-@@ -2265,7 +2271,11 @@
-     conn_rec *c = (conn_rec *)SSL_get_app_data(ssl);
-     apr_status_t status = init_vhost(c, ssl, NULL);
-     
--    return (status == APR_SUCCESS)? SSL_TLSEXT_ERR_OK : SSL_TLSEXT_ERR_NOACK;
-+    if (status == APR_EGENERAL) {
-+        *al = SSL_AD_INTERNAL_ERROR;
-+        return SSL_TLSEXT_ERR_ALERT_FATAL;
-+    }
-+    return (status == APR_SUCCESS)? SSL_TLSEXT_ERR_OK : SSL_TLSEXT_ERR_NOACK;
- }
- 
- #if OPENSSL_VERSION_NUMBER >= 0x10101000L && !defined(LIBRESSL_VERSION_NUMBER)
-@@ -2323,7 +2333,10 @@
-     servername = apr_pstrmemdup(c->pool, (const char *)pos, len);
- 
- give_up:
--    init_vhost(c, ssl, servername);
-+    if (init_vhost(c, ssl, servername) == APR_EGENERAL) {
-+        *al = SSL_AD_INTERNAL_ERROR;
-+        return SSL_CLIENT_HELLO_ERROR;
-+    }
-     return SSL_CLIENT_HELLO_SUCCESS;
- }
- #endif /* OPENSSL_VERSION_NUMBER < 0x10101000L */
-@@ -2353,7 +2366,25 @@
+@@ -2353,7 +2353,24 @@
           * so we need to duplicate a few additional settings
           * from the ctx by hand
           */
@@ -70,7 +19,6 @@
 +                    !SSL_set1_groups_list(ssl, param->value)) {
 +                    ap_log_cerror(APLOG_MARK, APLOG_ERR, 0, c,
 +                                  "Failed to apply configured TLS groups");
-+                    return -1;
 +                }
 +            }
 +        }
