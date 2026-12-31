@@ -17,7 +17,8 @@ Read `README.md`, `docs/architecture.md`, `docs/implementation-plan.md`, and the
 - ChatGPT directly inspects the repository, implements agreed code (including substantive domain logic), writes tests, commits to a feature branch, opens PRs, inspects CI logs, reviews and fixes defects. Do not default to preparing prompts for a separate coding agent or require the owner to relay code.
 - Use separate coding agents only when explicitly requested. Do not invent business rules or expand scope without approval.
 - For nontrivial functions, agree the algorithm first and document it with Mermaid in the docstring; write tests alongside implementation. Use real PostgreSQL integration tests where relevant.
-- Owner reviews and approves merge; ChatGPT may execute the approved squash merge. Never deploy without explicit approval.
+- Review policy (owner decision, 2026-12-31): the owner normally reviews implementation where the algorithm has not been agreed. Where the algorithm has already been jointly approved, ChatGPT is trusted to implement it without mandatory owner line-by-line code review. The owner may explicitly waive review for an obvious slice. Tests are delegated to ChatGPT, including design, implementation, execution and critical review; no mandatory owner review of test code. ChatGPT must still verify implementation against the approved algorithm, inspect test results and disclose gaps or deviations. If an unapproved algorithm or material design decision is needed, flag it for owner review; do not silently treat it as approved.
+- Explicit owner approval of merge remains separate from code review; ChatGPT may execute the approved squash merge. Never deploy without explicit approval.
 - For interactive server administration give one command at a time, explain it, and wait for the result.
 - Explain relevant HTMX attributes and fragment contracts when introduced.
 
