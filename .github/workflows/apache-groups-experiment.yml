@@ -46,7 +46,9 @@ jobs:
           PY
       - name: Prepare official Apache Perl SSL tests
         run: |
-          apt-get install -y git libapache-test-perl libwww-perl liblwp-protocol-https-perl libio-socket-ssl-perl libcrypt-ssleay-perl
+          apt-get install -y git cpanminus libwww-perl liblwp-protocol-https-perl libio-socket-ssl-perl libcrypt-ssleay-perl
+          cpanm --notest Apache::Test
+          rm -f /etc/apache2/sites-enabled/000-wcp-test.conf
           git clone --recurse-submodule https://github.com/apache/httpd-tests.git /tmp/httpd-tests
           cd /tmp/httpd-tests
           git rev-parse HEAD
@@ -75,6 +77,7 @@ jobs:
           grep -F 'Failed to apply configured TLS groups' /tmp/patched-module.strings
           cp "$module" /tmp/patched-mod_ssl.so
       - name: Replace module and verify identity
+        id: replace_module
         run: |
           apache2ctl stop || true
           if pgrep -x apache2; then
@@ -97,13 +100,14 @@ jobs:
       - name: Full shared-port regression with patched module
         run: python3 tests/tls/test_tls.py
       - name: Official SSL tests on patched module
-        if: always()
+        if: ${{ !cancelled() && steps.replace_module.outcome == 'success' }}
         run: |
           test -f /tmp/upstream-original.status
           test -f /tmp/patched-mod_ssl.so
           cmp /usr/lib/apache2/modules/mod_ssl.so /tmp/patched-mod_ssl.so
           cd /tmp/httpd-tests
           . /etc/apache2/envvars
+          rm -f /etc/apache2/sites-enabled/000-wcp-test.conf
           t/TEST -clean
           set +e
           t/TEST -httpd /usr/sbin/apache2 -ssl t/ssl > /tmp/upstream-patched.log 2>&1
