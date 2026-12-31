@@ -29,7 +29,7 @@ install_module() {
 case "$1" in
 build)
   apt-get update
-  apt-get install -y git ca-certificates build-essential autoconf libtool libtool-bin pkg-config libapr1-dev libaprutil1-dev libpcre2-dev libssl-dev openssl python3 patch binutils procps
+  apt-get install -y git ca-certificates build-essential autoconf automake libtool libtool-bin pkg-config libapr1-dev libaprutil1-dev libpcre2-dev libssl-dev openssl python3 patch binutils procps
   git init "$src"
   cd "$src"
   git remote add origin https://github.com/apache/httpd.git
@@ -38,7 +38,12 @@ build)
   git checkout --detach FETCH_HEAD
   git rev-parse HEAD | tee "$logs/source.sha"
   openssl version | tee "$logs/openssl.version"
-  ./buildconf
+  apr_builddir="$(apr-1-config --installbuilddir)"
+  apr-1-config --version
+  for f in apr_common.m4 find_apr.m4 find_apu.m4; do
+    test -r "$apr_builddir/$f" || { echo "Missing APR build file: $apr_builddir/$f"; exit 2; }
+  done
+  ./buildconf --with-apr=/usr/bin/apr-1-config
   ./configure --prefix="$prefix" --enable-so --with-mpm=prefork --with-apr=/usr/bin/apr-1-config --with-apr-util=/usr/bin/apu-1-config --enable-ssl=shared --enable-socache-shmcb=shared --enable-proxy=shared --enable-proxy-http=shared --enable-cgi=shared --enable-mime=shared --enable-dir=shared --enable-authz-core=shared --enable-authz-host=shared --enable-env=shared --enable-setenvif=shared
   make -j2
   make install
