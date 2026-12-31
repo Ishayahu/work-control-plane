@@ -21,6 +21,8 @@ jobs:
           apache2ctl -v
           openssl version
       - name: Run TLS regression tests
+        env:
+          WCP_TLS_ISOLATED_CI: '1'
         run: python3 tests/tls/test_tls.py
       - name: Apache diagnostics
         if: failure()
