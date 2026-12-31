@@ -76,7 +76,7 @@ SSLOptions +StdEnvVars
           8463:(default+"\n"+auth,target+"\n"+auth+f'\nSSLCACertificateFile "{p}/foreign.pem"'),
           8464:("SSLOpenSSLConfCmd Groups X25519",target+"\nSSLSessionTickets on"),
           8465:(default,target+"\n"+auth),
-          8466:(default,target+f"""
+          8466:(target,target+f"""
 <Location /echo.cgi>
 SSLVerifyClient require
 SSLVerifyDepth 1
